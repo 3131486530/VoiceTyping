@@ -74,21 +74,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.snapshotFlow
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Surface
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-import com.voicetyping.app.voice.SpeechStatus
-import com.voicetyping.app.voice.rememberSpeechInput
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,27 +93,6 @@ fun WriterScreen(
     val lineHeightScale by viewModel.lineHeightScale.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
-    val fieldState = rememberTextFieldState()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val speech = rememberSpeechInput { transcript ->
-        val selection = fieldState.selection
-        fieldState.edit { replace(selection.start, selection.end, transcript) }
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            speech.start()
-        } else {
-            scope.launch { snackbarHostState.showSnackbar("需要麦克风权限才能语音输入") }
-        }
-    }
-    LaunchedEffect(speech.errorMessage) {
-        val error = speech.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(error)
-        speech.clearError()
-    }
     var showChapters by remember { mutableStateOf(false) }
     var showTypography by remember { mutableStateOf(false) }
     var renamingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
@@ -161,39 +125,6 @@ fun WriterScreen(
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        floatingActionButton = {
-            if (!loading && currentChapter != null) {
-                val listening = speech.status == SpeechStatus.LISTENING
-                FloatingActionButton(
-                    onClick = {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO,
-                        ) == PackageManager.PERMISSION_GRANTED
-                        when {
-                            listening -> speech.stop()
-                            granted -> speech.start()
-                            else -> permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                    containerColor = if (listening) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer
-                    },
-                    contentColor = if (listening) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    },
-                ) {
-                    Icon(
-                        imageVector = if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
-                        contentDescription = if (listening) "停止语音输入" else "语音输入",
-                    )
-                }
-            }
-        },
         topBar = {
             TopAppBar(
                 title = {
@@ -255,33 +186,12 @@ fun WriterScreen(
                 }
 
                 else -> ChapterEditor(
-                    fieldState = fieldState,
                     text = text,
                     onTextChange = viewModel::onTextChange,
                     placeholder = "在这里开始写《${currentChapter.title}》…",
                     fontSizeSp = fontSizeSp,
                     lineHeightScale = lineHeightScale,
                 )
-            }
-
-            if (speech.status == SpeechStatus.LISTENING) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    Text(
-                        text = speech.partialText.ifBlank { "正在聆听…再次点击按钮可停止" },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
     }
@@ -549,7 +459,6 @@ private fun TypographySheet(
 
 @Composable
 private fun ChapterEditor(
-    fieldState: TextFieldState,
     text: String,
     onTextChange: (String) -> Unit,
     placeholder: String,
@@ -557,6 +466,7 @@ private fun ChapterEditor(
     lineHeightScale: Float,
 ) {
     val scrollState = rememberScrollState()
+    val fieldState = rememberTextFieldState(text)
     var lastReported by remember { mutableStateOf(text) }
 
     LaunchedEffect(text) {
@@ -578,7 +488,7 @@ private fun ChapterEditor(
         state = fieldState,
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 88.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         textStyle = MaterialTheme.typography.bodyLarge.copy(
             color = MaterialTheme.colorScheme.onBackground,
             fontSize = fontSizeSp.sp,
