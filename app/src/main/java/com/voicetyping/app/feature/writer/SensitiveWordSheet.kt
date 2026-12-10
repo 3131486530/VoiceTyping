@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -117,7 +118,7 @@ fun SensitiveWordSheet(
                 Spacer(Modifier.width(4.dp))
                 for (preset in COLOR_PRESETS) {
                     ColorDot(
-                        color = if (preset.isEmpty()) colorScheme.error else colorOf(preset),
+                        color = if (preset.isEmpty()) colorScheme.error else (colorOf(preset) ?: colorScheme.error),
                         selected = preset.equals(colorHex, ignoreCase = true),
                         onClick = { onColorChange(preset) },
                     )
@@ -344,14 +345,14 @@ private fun ResultGroup(
 
 /** 把命中行内的词条标注为标红并加删除线。 */
 @Composable
-private fun highlightedLine(line: String, accent: Color, words: List<String>): CharSequence {
+private fun highlightedLine(line: String, accent: Color, words: List<String>): AnnotatedString {
     val style = SpanStyle(
         color = accent,
         fontWeight = FontWeight.SemiBold,
         textDecoration = TextDecoration.LineThrough,
     )
     val ranges = remember(line, accent, words) { sensitiveWordRanges(line, words) }
-    if (ranges.isEmpty()) return line
+    if (ranges.isEmpty()) return AnnotatedString(line)
     return buildAnnotatedString {
         append(line)
         for (range in ranges) {
