@@ -55,14 +55,14 @@ class BookshelfViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteBook(bookId: String) {
+    fun trashBook(bookId: String) {
         viewModelScope.launch {
-            val ok = runCatching { store.deleteBook(bookId) }.getOrDefault(false)
+            val ok = runCatching { store.trashBook(bookId) }.getOrDefault(false)
             if (ok) {
-                _books.value = store.listBooks()
-                _message.value = "已删除作品"
+                _books.value = runCatching { store.listBooks() }.getOrElse { _books.value }
+                _message.value = "已移入回收站"
             } else {
-                _message.value = "删除失败"
+                _message.value = "移入回收站失败"
             }
         }
     }

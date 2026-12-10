@@ -28,6 +28,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,6 +58,7 @@ import com.voicetyping.app.ui.formatWordCount
 @Composable
 fun BookshelfScreen(
     onOpenBook: (String) -> Unit,
+    onOpenTrash: () -> Unit,
     viewModel: BookshelfViewModel = viewModel(),
 ) {
     val books by viewModel.books.collectAsStateWithLifecycle()
@@ -90,8 +93,11 @@ fun BookshelfScreen(
                             text = "${books.size} 部作品 · ${formatWordCount(books.sumOf { it.wordCount })}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 16.dp),
+                            modifier = Modifier.padding(end = 8.dp),
                         )
+                    }
+                    IconButton(onClick = onOpenTrash) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "回收站")
                     }
                 },
             )
@@ -196,14 +202,14 @@ fun BookshelfScreen(
     deletingBook?.let { book ->
         AlertDialog(
             onDismissRequest = { deletingBook = null },
-            title = { Text("删除作品") },
-            text = { Text("将删除《${book.title}》及其 ${book.chapterCount} 个章节，操作不可撤销。") },
+            title = { Text("移入回收站") },
+            text = { Text("《${book.title}》及其 ${book.chapterCount} 个章节将移入回收站，可随时恢复。") },
             confirmButton = {
                 TextButton(onClick = {
                     deletingBook = null
-                    viewModel.deleteBook(book.id)
+                    viewModel.trashBook(book.id)
                 }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+                    Text("移入回收站", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {

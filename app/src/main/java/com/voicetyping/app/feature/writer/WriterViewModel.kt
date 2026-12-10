@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.voicetyping.app.data.BookStore
 import com.voicetyping.app.data.ChapterMeta
+import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,6 +22,7 @@ enum class SaveState { SAVED, EDITING, SAVING, FAILED }
 class WriterViewModel(app: Application, private val bookId: String) : AndroidViewModel(app) {
 
     private val store = BookStore(app)
+    private val settings = SettingsStore(app)
 
     private val _bookTitle = MutableStateFlow("")
     val bookTitle: StateFlow<String> = _bookTitle.asStateFlow()
@@ -43,6 +45,12 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    private val _fontSizeSp = MutableStateFlow(settings.fontSizeSp)
+    val fontSizeSp: StateFlow<Float> = _fontSizeSp.asStateFlow()
+
+    private val _lineHeightScale = MutableStateFlow(settings.lineHeightScale)
+    val lineHeightScale: StateFlow<Float> = _lineHeightScale.asStateFlow()
+
     private var saveJob: Job? = null
     private var lastSavedText: String = ""
 
@@ -53,15 +61,16 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     fun load() {
         viewModelScope.launch {
             val index = store.loadIndex(bookId)
-            if (index == null) {
+            if (index == null || index.book.deletedAt != null) {
                 _message.value = "作品读取失败"
                 _loading.value = false
                 return@launch
             }
             _bookTitle.value = index.book.title
-            _chapters.value = index.chapters.sortedBy { it.order }
+            val alive = index.chapters.filter { it.deletedAt == null }.sortedBy { it.order }
+            _chapters.value = alive
             _loading.value = false
-            _chapters.value.firstOrNull()?.let { openChapter(it.id) }
+            alive.firstOrNull()?.let { if (_currentChapterId.value == null) openChapter(it.id) }
         }
     }
 
@@ -108,7 +117,7 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
             return
         }
         lastSavedText = value
-        _chapters.value = chapters.sortedBy { it.order }
+        _chapters.value = chapters.filter { it.deletedAt == null }.sortedBy { it.order }
         _saveState.value = SaveState.SAVED
     }
 
@@ -120,8 +129,9 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
                 _message.value = "新建章节失败"
                 return@launch
             }
-            _chapters.value = index.chapters.sortedBy { it.order }
-            val created = index.chapters.maxByOrNull { it.order }
+            val alive = index.chapters.filter { it.deletedAt == null }.sortedBy { it.order }
+            _chapters.value = alive
+            val created = alive.maxByOrNull { it.order }
             if (created != null) onCreated(created.id)
         }
     }
@@ -133,23 +143,39 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
             if (index == null) {
                 _message.value = "重命名失败"
             } else {
-                _chapters.value = index.chapters.sortedBy { it.order }
+                _chapters.value = index.chapters.filter { it.deletedAt == null }.sortedBy { it.order }
                 _bookTitle.value = index.book.title
             }
         }
     }
 
-    fun deleteChapter(chapterId: String) {
+    /** delta 仅支持 -1（上移）/ +1（下移）。 */
+    fun moveChapter(chapterId: String, delta: Int) {
         viewModelScope.launch {
-            saveJob?.cancel()
-            val index = runCatching { store.deleteChapter(bookId, chapterId) }.getOrNull()
+            flushNow()
+            val index = runCatching { store.moveChapter(bookId, chapterId, delta) }.getOrNull()
             if (index == null) {
-                _message.value = "删除失败"
+                _message.value = if (delta < 0) "已经是第一章" else "已经是最后一章"
                 return@launch
             }
-            _chapters.value = index.chapters.sortedBy { it.order }
+            _chapters.value = index.chapters.filter { it.deletedAt == null }.sortedBy { it.order }
+        }
+    }
+
+    fun trashChapter(chapterId: String) {
+        viewModelScope.launch {
+            saveJob?.cancel()
+            saveJob = null
+            val index = runCatching { store.trashChapter(bookId, chapterId) }.getOrNull()
+            if (index == null) {
+                _message.value = "移入回收站失败"
+                return@launch
+            }
+            val alive = index.chapters.filter { it.deletedAt == null }.sortedBy { it.order }
+            _chapters.value = alive
+            _message.value = "已移入回收站"
             if (_currentChapterId.value == chapterId) {
-                val next = index.chapters.sortedBy { it.order }.firstOrNull()
+                val next = alive.firstOrNull()
                 if (next == null) {
                     _currentChapterId.value = null
                     lastSavedText = ""
@@ -160,6 +186,18 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
                 }
             }
         }
+    }
+
+    fun setFontSize(value: Float) {
+        val coerced = value.coerceIn(SettingsStore.MIN_FONT_SIZE, SettingsStore.MAX_FONT_SIZE)
+        settings.fontSizeSp = coerced
+        _fontSizeSp.value = coerced
+    }
+
+    fun setLineHeight(value: Float) {
+        val coerced = value.coerceIn(SettingsStore.MIN_LINE_HEIGHT, SettingsStore.MAX_LINE_HEIGHT)
+        settings.lineHeightScale = coerced
+        _lineHeightScale.value = coerced
     }
 
     fun consumeMessage() {

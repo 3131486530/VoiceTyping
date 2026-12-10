@@ -2,7 +2,7 @@ package com.voicetyping.app.data
 
 import kotlinx.serialization.Serializable
 
-/** 书籍元信息，对应 book.json 的 book 字段。 */
+/** 书籍元信息，对应 book.json 的 book 字段。deletedAt 非空表示已在回收站。 */
 @Serializable
 data class BookMeta(
     val id: String,
@@ -11,6 +11,7 @@ data class BookMeta(
     val updatedAt: Long,
     val chapterCount: Int = 0,
     val wordCount: Int = 0,
+    val deletedAt: Long? = null,
 )
 
 /** 单章元信息，正文单独存放在 chapters/<chapterId>.txt。 */
@@ -22,6 +23,7 @@ data class ChapterMeta(
     val order: Int,
     val wordCount: Int = 0,
     val updatedAt: Long = 0L,
+    val deletedAt: Long? = null,
 )
 
 /** book.json 的完整内容。 */
@@ -30,6 +32,23 @@ data class BookIndex(
     val book: BookMeta,
     val chapters: List<ChapterMeta> = emptyList(),
 )
+
+/** 回收站里的章节条目，附带所属作品名便于展示。 */
+data class TrashChapter(
+    val bookId: String,
+    val bookTitle: String,
+    val chapter: ChapterMeta,
+)
+
+/** 回收站快照。 */
+data class TrashData(
+    val books: List<BookMeta> = emptyList(),
+    val chapters: List<TrashChapter> = emptyList(),
+) {
+    val isEmpty: Boolean get() = books.isEmpty() && chapters.isEmpty()
+
+    val count: Int get() = books.size + chapters.size
+}
 
 /** 统计正文有效字数：不计空白字符。 */
 fun countWords(text: String): Int = text.count { !it.isWhitespace() }

@@ -23,18 +23,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -59,7 +67,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.voicetyping.app.data.ChapterMeta
+import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,9 +85,12 @@ fun WriterScreen(
     val bookTitle by viewModel.bookTitle.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val fontSizeSp by viewModel.fontSizeSp.collectAsStateWithLifecycle()
+    val lineHeightScale by viewModel.lineHeightScale.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showChapters by remember { mutableStateOf(false) }
+    var showTypography by remember { mutableStateOf(false) }
     var renamingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
     var renameTitle by remember { mutableStateOf("") }
     var deletingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
@@ -134,6 +147,9 @@ fun WriterScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showTypography = true }) {
+                        Icon(Icons.Outlined.FormatSize, contentDescription = "排版设置")
+                    }
                     IconButton(onClick = { showChapters = true }) {
                         Icon(Icons.AutoMirrored.Filled.List, contentDescription = "章节列表")
                     }
@@ -169,6 +185,8 @@ fun WriterScreen(
                     text = text,
                     onTextChange = viewModel::onTextChange,
                     placeholder = "在这里开始写《${currentChapter.title}》…",
+                    fontSizeSp = fontSizeSp,
+                    lineHeightScale = lineHeightScale,
                 )
             }
         }
@@ -193,50 +211,41 @@ fun WriterScreen(
                         Text("新建章节")
                     }
                 }
-                LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                LazyColumn(modifier = Modifier.heightIn(max = 440.dp)) {
                     items(chapters, key = { it.id }) { chapter ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.openChapter(chapter.id)
-                                    showChapters = false
-                                }
-                                .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = chapter.title,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (chapter.id == currentChapterId) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
-                                Text(
-                                    text = "${chapter.wordCount} 字",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = {
+                        val index = chapters.indexOfFirst { it.id == chapter.id }
+                        ChapterRow(
+                            chapter = chapter,
+                            isCurrent = chapter.id == currentChapterId,
+                            canMoveUp = index > 0,
+                            canMoveDown = index in 0 until chapters.lastIndex,
+                            onOpen = {
+                                viewModel.openChapter(chapter.id)
+                                showChapters = false
+                            },
+                            onMoveUp = { viewModel.moveChapter(chapter.id, -1) },
+                            onMoveDown = { viewModel.moveChapter(chapter.id, 1) },
+                            onRename = {
                                 renameTitle = chapter.title
                                 renamingChapter = chapter
-                            }) {
-                                Icon(Icons.Outlined.Edit, contentDescription = "重命名章节")
-                            }
-                            IconButton(onClick = { deletingChapter = chapter }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除章节")
-                            }
-                        }
+                            },
+                            onTrash = { deletingChapter = chapter },
+                        )
                     }
                 }
             }
         }
+    }
+
+    if (showTypography) {
+        TypographySheet(
+            fontSizeSp = fontSizeSp,
+            lineHeightScale = lineHeightScale,
+            onFontSizeChange = viewModel::setFontSize,
+            onLineHeightChange = viewModel::setLineHeight,
+            onDismiss = { showTypography = false },
+        )
     }
 
     renamingChapter?.let { chapter ->
@@ -266,14 +275,14 @@ fun WriterScreen(
     deletingChapter?.let { chapter ->
         AlertDialog(
             onDismissRequest = { deletingChapter = null },
-            title = { Text("删除章节") },
-            text = { Text("将删除《${chapter.title}》及其正文，操作不可撤销。") },
+            title = { Text("移入回收站") },
+            text = { Text("《${chapter.title}》将移入回收站，可在回收站中恢复。") },
             confirmButton = {
                 TextButton(onClick = {
                     deletingChapter = null
-                    viewModel.deleteChapter(chapter.id)
+                    viewModel.trashChapter(chapter.id)
                 }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+                    Text("移入回收站", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -284,10 +293,157 @@ fun WriterScreen(
 }
 
 @Composable
+private fun ChapterRow(
+    chapter: ChapterMeta,
+    isCurrent: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onOpen: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRename: () -> Unit,
+    onTrash: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(start = 20.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = chapter.title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "${chapter.wordCount} 字",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = "章节操作")
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("上移") },
+                    enabled = canMoveUp,
+                    leadingIcon = { Icon(Icons.Filled.ArrowUpward, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onMoveUp()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("下移") },
+                    enabled = canMoveDown,
+                    leadingIcon = { Icon(Icons.Filled.ArrowDownward, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onMoveDown()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("重命名") },
+                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onRename()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("移入回收站") },
+                    leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onTrash()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TypographySheet(
+    fontSizeSp: Float,
+    lineHeightScale: Float,
+    onFontSizeChange: (Float) -> Unit,
+    onLineHeightChange: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text("排版设置", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(16.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("字号", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text("${fontSizeSp.roundToInt()} sp", style = MaterialTheme.typography.labelLarge)
+            }
+            Slider(
+                value = fontSizeSp,
+                onValueChange = onFontSizeChange,
+                valueRange = SettingsStore.MIN_FONT_SIZE..SettingsStore.MAX_FONT_SIZE,
+                steps = 11,
+            )
+
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("行距", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text(String.format("%.1f 倍", lineHeightScale), style = MaterialTheme.typography.labelLarge)
+            }
+            Slider(
+                value = lineHeightScale,
+                onValueChange = onLineHeightChange,
+                valueRange = SettingsStore.MIN_LINE_HEIGHT..SettingsStore.MAX_LINE_HEIGHT,
+                steps = 9,
+            )
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                text = "夜色很轻，键盘声落在纸上。写作时看到的段落间距，就是这里的样子。",
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp * lineHeightScale).sp,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Spacer(Modifier.height(16.dp))
+            Row {
+                TextButton(onClick = {
+                    onFontSizeChange(SettingsStore.DEFAULT_FONT_SIZE)
+                    onLineHeightChange(SettingsStore.DEFAULT_LINE_HEIGHT)
+                }) { Text("恢复默认") }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("完成") }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ChapterEditor(
     text: String,
     onTextChange: (String) -> Unit,
     placeholder: String,
+    fontSizeSp: Float,
+    lineHeightScale: Float,
 ) {
     val scrollState = rememberScrollState()
     BasicTextField(
@@ -299,14 +455,18 @@ private fun ChapterEditor(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         textStyle = MaterialTheme.typography.bodyLarge.copy(
             color = MaterialTheme.colorScheme.onBackground,
-            lineHeight = 30.sp,
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * lineHeightScale).sp,
         ),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         decorationBox = { innerTextField ->
             if (text.isEmpty()) {
                 Text(
                     text = placeholder,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = fontSizeSp.sp,
+                        lineHeight = (fontSizeSp * lineHeightScale).sp,
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

@@ -11,10 +11,11 @@ import java.util.UUID
 
 /**
  * 纯文件书库：filesDir/library/<bookId>/
- *   book.json              书籍元信息 + 章节列表
- *   chapters/<chapterId>.txt  章节正文
+ *   book.json                  书籍元信息 + 章节列表
+ *   chapters/<chapterId>.txt   章节正文
  *
- * 不依赖数据库与注解处理器，写入统一走 .tmp + rename，避免半截文件。
+ * 删除一律软删除（写 deletedAt），回收站里可恢复或彻底删除；
+ * 所有写入走 .tmp + rename，避免半截文件。
  */
 class BookStore(context: Context) {
 
@@ -33,10 +34,9 @@ class BookStore(context: Context) {
 
     suspend fun listBooks(): List<BookMeta> = withContext(Dispatchers.IO) {
         lock.withLock {
-            root.mkdirs()
-            root.listFiles().orEmpty()
-                .filter { it.isDirectory }
-                .mapNotNull { dir -> runCatching { readIndex(dir.name) }.getOrNull()?.book }
+            readAllIndexes()
+                .filter { it.book.deletedAt == null }
+                .map { normalize(it) }
                 .sortedByDescending { it.updatedAt }
         }
     }
@@ -89,7 +89,27 @@ class BookStore(context: Context) {
         }
     }
 
-    suspend fun deleteBook(bookId: String): Boolean = withContext(Dispatchers.IO) {
+    /** 移入回收站。 */
+    suspend fun trashBook(bookId: String): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock false
+            val now = System.currentTimeMillis()
+            writeIndex(bookId, index.copy(book = index.book.copy(deletedAt = now, updatedAt = now)))
+            true
+        }
+    }
+
+    suspend fun restoreBook(bookId: String): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock false
+            val now = System.currentTimeMillis()
+            writeIndex(bookId, index.copy(book = index.book.copy(deletedAt = null, updatedAt = now)))
+            true
+        }
+    }
+
+    /** 彻底删除作品及其全部章节文件。 */
+    suspend fun purgeBook(bookId: String): Boolean = withContext(Dispatchers.IO) {
         lock.withLock { bookDir(bookId).deleteRecursively() }
     }
 
@@ -97,25 +117,23 @@ class BookStore(context: Context) {
         lock.withLock {
             val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock null
             val now = System.currentTimeMillis()
-            val order = (index.chapters.maxOfOrNull { it.order } ?: -1) + 1
+            val alive = index.chapters.filter { it.deletedAt == null }
+            val order = (alive.maxOfOrNull { it.order } ?: -1) + 1
             val chapter = ChapterMeta(
                 id = newId(),
                 bookId = bookId,
-                title = chapterTitle(order + 1),
+                title = chapterTitle(alive.size + 1),
                 order = order,
                 wordCount = 0,
                 updatedAt = now,
             )
             writeTextAtomic(chapterFile(bookId, chapter.id), "")
             val updated = index.copy(
-                book = index.book.copy(
-                    chapterCount = index.chapters.size + 1,
-                    updatedAt = now,
-                ),
+                book = index.book.copy(updatedAt = now),
                 chapters = index.chapters + chapter,
             )
-            writeIndex(bookId, updated)
-            updated
+            writeIndex(bookId, normalizeIndex(updated))
+            updated.copy(book = normalize(updated))
         }
     }
 
@@ -138,21 +156,108 @@ class BookStore(context: Context) {
             }
         }
 
-    suspend fun deleteChapter(bookId: String, chapterId: String): BookIndex? = withContext(Dispatchers.IO) {
+    /** 章节上移 / 下移一档，delta 只接受 -1 或 +1。 */
+    suspend fun moveChapter(bookId: String, chapterId: String, delta: Int): BookIndex? =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock null
+                val alive = index.chapters.filter { it.deletedAt == null }.sortedBy { it.order }
+                val from = alive.indexOfFirst { it.id == chapterId }
+                val to = from + delta
+                if (from < 0 || to !in alive.indices) return@withLock index
+                val swapped = alive.toMutableList()
+                val moved = swapped[from]
+                swapped[from] = swapped[to]
+                swapped[to] = moved
+                val orderMap = swapped.mapIndexed { position, chapter -> chapter.id to position }.toMap()
+                val updated = index.copy(
+                    chapters = index.chapters.map { chapter ->
+                        val newOrder = orderMap[chapter.id]
+                        if (newOrder != null) chapter.copy(order = newOrder) else chapter
+                    },
+                    book = index.book.copy(updatedAt = System.currentTimeMillis()),
+                )
+                writeIndex(bookId, updated)
+                updated
+            }
+        }
+
+    /** 章节移入回收站，正文文件保留以便恢复。 */
+    suspend fun trashChapter(bookId: String, chapterId: String): BookIndex? = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock null
+            val now = System.currentTimeMillis()
+            val updated = index.copy(
+                chapters = index.chapters.map {
+                    if (it.id == chapterId) it.copy(deletedAt = now) else it
+                },
+                book = index.book.copy(updatedAt = now),
+            )
+            writeIndex(bookId, normalizeIndex(updated))
+            updated.copy(book = normalize(updated))
+        }
+    }
+
+    suspend fun restoreChapter(bookId: String, chapterId: String): BookIndex? = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock null
+            val now = System.currentTimeMillis()
+            val maxOrder = index.chapters.filter { it.deletedAt == null }.maxOfOrNull { it.order } ?: -1
+            val updated = index.copy(
+                chapters = index.chapters.map {
+                    if (it.id == chapterId) it.copy(deletedAt = null, order = maxOrder + 1, updatedAt = now) else it
+                },
+                book = index.book.copy(updatedAt = now),
+            )
+            writeIndex(bookId, normalizeIndex(updated))
+            updated.copy(book = normalize(updated))
+        }
+    }
+
+    suspend fun purgeChapter(bookId: String, chapterId: String): BookIndex? = withContext(Dispatchers.IO) {
         lock.withLock {
             val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock null
             chapterFile(bookId, chapterId).delete()
-            val chapters = index.chapters.filterNot { it.id == chapterId }
             val updated = index.copy(
-                book = index.book.copy(
-                    chapterCount = chapters.size,
-                    wordCount = chapters.sumOf { it.wordCount },
-                    updatedAt = System.currentTimeMillis(),
-                ),
-                chapters = chapters,
+                chapters = index.chapters.filterNot { it.id == chapterId },
+                book = index.book.copy(updatedAt = System.currentTimeMillis()),
             )
-            writeIndex(bookId, updated)
-            updated
+            writeIndex(bookId, normalizeIndex(updated))
+            updated.copy(book = normalize(updated))
+        }
+    }
+
+    suspend fun listTrash(): TrashData = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val indexes = readAllIndexes()
+            val books = indexes.mapNotNull { it.book }
+                .filter { it.deletedAt != null }
+                .sortedByDescending { it.deletedAt }
+            val chapters = indexes.flatMap { index ->
+                index.chapters
+                    .filter { it.deletedAt != null }
+                    .map { TrashChapter(index.book.id, index.book.title, it) }
+            }.sortedByDescending { it.chapter.deletedAt }
+            TrashData(books = books, chapters = chapters)
+        }
+    }
+
+    /** 清空回收站：彻底删除所有已软删的作品与章节。 */
+    suspend fun purgeAllTrash(): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            var ok = true
+            readAllIndexes().forEach { index ->
+                index.chapters.filter { it.deletedAt != null }.forEach { chapter ->
+                    if (!chapterFile(index.book.id, chapter.id).delete()) ok = false
+                }
+                val kept = index.chapters.filter { it.deletedAt == null }
+                if (index.book.deletedAt != null) {
+                    bookDir(index.book.id).deleteRecursively()
+                } else if (kept.size != index.chapters.size) {
+                    writeIndex(index.book.id, normalizeIndex(index.copy(chapters = kept)))
+                }
+            }
+            ok
         }
     }
 
@@ -174,26 +279,35 @@ class BookStore(context: Context) {
                 val chapters = index.chapters.map {
                     if (it.id == chapterId) it.copy(wordCount = words, updatedAt = now) else it
                 }
-                writeIndex(
-                    bookId,
-                    index.copy(
-                        book = index.book.copy(
-                            chapterCount = chapters.size,
-                            wordCount = chapters.sumOf { it.wordCount },
-                            updatedAt = now,
-                        ),
-                        chapters = chapters,
-                    ),
-                )
+                writeIndex(bookId, normalizeIndex(index.copy(chapters = chapters)))
                 chapters
             }
         }
+
+    private fun readAllIndexes(): List<BookIndex> {
+        root.mkdirs()
+        return root.listFiles().orEmpty()
+            .filter { it.isDirectory }
+            .mapNotNull { dir -> runCatching { readIndex(dir.name) }.getOrNull() }
+    }
 
     private fun readIndex(bookId: String): BookIndex {
         val file = indexFile(bookId)
         require(file.exists()) { "book.json missing: $bookId" }
         return json.decodeFromString(BookIndex.serializer(), file.readText())
     }
+
+    /** 仅按存活章节重算统计后的展示信息。 */
+    private fun normalize(index: BookIndex): BookMeta {
+        val alive = index.chapters.filter { it.deletedAt == null }
+        return index.book.copy(
+            chapterCount = alive.size,
+            wordCount = alive.sumOf { it.wordCount },
+        )
+    }
+
+    /** 持久化前把书籍统计同步到存活章节。 */
+    private fun normalizeIndex(index: BookIndex): BookIndex = index.copy(book = normalize(index))
 
     private fun writeIndex(bookId: String, index: BookIndex) {
         writeTextAtomic(indexFile(bookId), json.encodeToString(BookIndex.serializer(), index))
