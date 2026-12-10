@@ -34,6 +34,7 @@ object TxtNovelParser {
 
     private val headingPatterns = listOf(
         Regex("^第[0-9０-９零〇一二三四五六七八九十百千万两]{1,12}[章回节卷集篇幕]"),
+        Regex("^卷[0-9０-９零〇一二三四五六七八九十百千两]{1,6}"),
         Regex("^(序章|序言|序幕|楔子|引子|前言|后记|尾声|终章|结局|番外)"),
         Regex("^(Chapter|CHAPTER)\\s*[0-9]{1,4}"),
     )
