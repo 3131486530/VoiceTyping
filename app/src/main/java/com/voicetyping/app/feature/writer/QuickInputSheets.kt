@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +52,7 @@ private const val SYMBOL_COLUMNS = 6
  * 成对符号在开启标点自动补全时一次插入左右两个符号，未开启时只插入起始符号，
  * 因此面板底部保留「编辑符号」入口，供用户按文本自定义符号表。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickSymbolSheet(
     symbols: List<PunctuationSymbol>,
@@ -179,6 +181,7 @@ fun SymbolEditorDialog(
 }
 
 /** 快捷短语面板：点选短语回传完整内容，由调用方插入正文；底部提供管理入口 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickPhraseSheet(
     phrases: List<QuickPhrase>,
