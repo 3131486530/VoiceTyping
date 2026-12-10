@@ -68,9 +68,9 @@ object AutoReplacer {
     ): Boolean {
         val effective = rules.filter { it.isEffective }
         if (effective.isEmpty()) return false
-        val selection = state.selection
-        if (!selection.collapsed) return false
-        val cursor = selection.start
+        val caret = state.selection
+        if (!caret.collapsed) return false
+        val cursor = caret.start
         val current = state.text.toString()
         if (cursor > current.length) return false
 
