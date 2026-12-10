@@ -86,7 +86,7 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     init {
         load()
         startBackupLoop()
-        viewModelScope.launch { runCatching { backupStore.cleanupExpired() } }
+        viewModelScope.launch { runCatching { backupStore.cleanupExpired() }.getOrNull() }
     }
 
     fun load() {
@@ -311,7 +311,7 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
             saveJob?.cancel()
             saveJob = null
             if (_text.value.isNotBlank() && _text.value != content) {
-                runCatching { backupStore.save(bookId, chapterId, _text.value) }
+                runCatching { backupStore.save(bookId, chapterId, _text.value) }.getOrNull()
             }
             _text.value = content
             _saveState.value = SaveState.EDITING
@@ -378,7 +378,7 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     private suspend fun backupIfChanged(chapterId: String, content: String) {
         if (content.isBlank()) return
         if (!backupStore.autoBackupEnabled) return
-        runCatching { backupStore.save(bookId, chapterId, content) }
+        runCatching { backupStore.save(bookId, chapterId, content) }.getOrNull()
     }
 
     override fun onCleared() {
