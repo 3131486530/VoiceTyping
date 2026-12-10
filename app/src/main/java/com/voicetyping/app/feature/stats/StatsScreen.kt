@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Timeline
-import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -437,7 +437,7 @@ private fun OverviewCard(stats: OverviewStats, includePasteWords: Boolean) {
         Triple("累计创作", "${stats.totalBooks} 本", Icons.Outlined.DataUsage),
         Triple("累计字数", formatStatWordCount(totalWords), Icons.Outlined.TextFields),
         Triple("累计时长", formatDurationText(stats.totalDurationSeconds), Icons.Outlined.Schedule),
-        Triple("单日最高码字", formatStatWordCount(stats.maxDayWords), Icons.Outlined.TrendingUp),
+        Triple("单日最高码字", formatStatWordCount(stats.maxDayWords), Icons.AutoMirrored.Outlined.TrendingUp),
         Triple("单日最高时长", formatDurationText(stats.maxDayDuration), Icons.Outlined.Timer),
         Triple("日均字数", formatStatWordCount(dailyAverage), Icons.Outlined.Equalizer),
     )

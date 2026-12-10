@@ -141,7 +141,7 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
             statsStore.addDuration(bookId, seconds)
             val title = _chapters.value.firstOrNull { it.id == chapterId }?.title.orEmpty()
             chapterWordStore.record(chapterId, title, totalDelta)
-        }
+        }.onFailure { /* 统计写入失败不影响正文保存 */ }
     }
 
     fun flushNow() {

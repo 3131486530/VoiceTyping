@@ -91,7 +91,7 @@ class WritingStatsStore(context: Context) {
                 file.writeText(array.toString())
                 tmp.delete()
             }
-        }
+        }.onFailure { /* 写入失败时保留内存中的统计，下次写入再重试 */ }
     }
 
     private fun findEntry(
