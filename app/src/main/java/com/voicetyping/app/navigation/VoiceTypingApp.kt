@@ -7,6 +7,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.voicetyping.app.feature.bookshelf.BookshelfScreen
+import com.voicetyping.app.feature.outline.OutlineScreen
 import com.voicetyping.app.feature.stats.StatsScreen
 import com.voicetyping.app.feature.trash.TrashScreen
 import com.voicetyping.app.feature.writer.WriterScreen
@@ -16,8 +17,11 @@ private const val ROUTE_TRASH = "trash"
 private const val ROUTE_STATS = "stats"
 private const val ARG_BOOK_ID = "bookId"
 private const val ROUTE_WRITER = "writer/{$ARG_BOOK_ID}"
+private const val ROUTE_OUTLINE = "outline/{$ARG_BOOK_ID}"
 
 private fun writerRoute(bookId: String): String = "writer/$bookId"
+
+private fun outlineRoute(bookId: String): String = "outline/$bookId"
 
 @Composable
 fun VoiceTypingApp() {
@@ -40,7 +44,18 @@ fun VoiceTypingApp() {
             route = ROUTE_WRITER,
             arguments = listOf(navArgument(ARG_BOOK_ID) { type = NavType.StringType }),
         ) { entry ->
+            val bookId = entry.arguments?.getString(ARG_BOOK_ID).orEmpty()
             WriterScreen(
+                bookId = bookId,
+                onBack = { navController.popBackStack() },
+                onOpenOutline = { navController.navigate(outlineRoute(bookId)) },
+            )
+        }
+        composable(
+            route = ROUTE_OUTLINE,
+            arguments = listOf(navArgument(ARG_BOOK_ID) { type = NavType.StringType }),
+        ) { entry ->
+            OutlineScreen(
                 bookId = entry.arguments?.getString(ARG_BOOK_ID).orEmpty(),
                 onBack = { navController.popBackStack() },
             )

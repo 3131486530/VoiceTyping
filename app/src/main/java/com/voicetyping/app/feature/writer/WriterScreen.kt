@@ -106,6 +106,7 @@ import androidx.compose.ui.text.TextRange
 fun WriterScreen(
     bookId: String,
     onBack: () -> Unit,
+    onOpenOutline: () -> Unit,
     viewModel: WriterViewModel = viewModel(factory = WriterViewModel.factory(bookId)),
 ) {
     val chapters by viewModel.chapters.collectAsStateWithLifecycle()
@@ -375,6 +376,14 @@ fun WriterScreen(
                             expanded = showFormatMenu,
                             onDismissRequest = { showFormatMenu = false },
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("大纲") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    viewModel.flushNow()
+                                    onOpenOutline()
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("段落整理") },
                                 onClick = {
