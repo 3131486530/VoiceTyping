@@ -41,7 +41,7 @@ object PunctuationSymbols {
         PunctuationSymbol("】"),
     )
 
-    /** 历史版本的默认快捷输入栏按键顺序，仅用于识别沿用旧默认值的设置并自动升级 */
+    /** 旧版默认的快捷输入栏按键顺序，仅用于识别沿用旧默认值的设置并自动升级 */
     val legacyQuickInputKeys: List<PunctuationSymbol> = listOf(
         PunctuationSymbol("，"),
         PunctuationSymbol("。"),
@@ -79,7 +79,7 @@ object PunctuationSymbols {
         return symbols.filter { it.isPairStart || it.symbol !in pairClosings }
     }
 
-    /** 判断符号列表文本是否仍为历史版本的默认值 */
+    /** 判断符号列表文本是否仍为旧版默认值 */
     fun isLegacyDefaultText(text: String?): Boolean {
         if (text == null) return false
         return normalizeSymbolText(text) == normalizeSymbolText(formatSymbolList(legacyQuickInputKeys))
@@ -104,7 +104,7 @@ object PunctuationSymbols {
      * 解析符号列表文本。
      *
      * 逐行读取单引号中的内容：第一个是按键符号，第二个（存在时）为成对符号的结束符号。
-     * 空行与不含符号的行会被跳过；文本为空、没有任何有效符号、或仍是历史版本默认值时
+     * 空行与不含符号的行会被跳过；文本为空、没有任何有效符号、或仍是旧版默认值时
      * 返回默认符号列表。
      */
     fun parseSymbolList(text: String?): List<PunctuationSymbol> {

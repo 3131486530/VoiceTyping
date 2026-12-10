@@ -74,7 +74,7 @@ object AutoReplacer {
         val current = state.text.toString()
         if (cursor > current.length) return false
 
-        // 只在纯插入场景生效：撤销、删除、整段替换都不触发
+        // 只在纯插入场景生效：删除与整段替换都不触发
         val inserted = current.length - previous.length
         if (inserted <= 0 || inserted > MAX_INSERTED_LENGTH) return false
         val insertedStart = cursor - inserted

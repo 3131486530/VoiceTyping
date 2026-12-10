@@ -1,5 +1,7 @@
 package com.voicetyping.app.feature.writer
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
@@ -82,6 +84,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.voicetyping.app.data.ChapterMeta
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
+import com.voicetyping.app.feature.namegen.NameGenSheet
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -120,6 +123,7 @@ fun WriterScreen(
     var layout by remember { mutableStateOf(LayoutOptions.load(settings)) }
 
     var showQuickSymbols by remember { mutableStateOf(false) }
+    var showNameGen by remember { mutableStateOf(false) }
     var showSymbolEditor by remember { mutableStateOf(false) }
 
     var showHighlightSheet by remember { mutableStateOf(false) }
@@ -368,6 +372,13 @@ fun WriterScreen(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text("随机取名") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    showNameGen = true
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("自动替换") },
                                 onClick = {
                                     showFormatMenu = false
@@ -487,6 +498,7 @@ fun WriterScreen(
                 QuickInputBar(
                     symbols = quickSymbols,
                     onInsertSymbol = { insertSymbol(it) },
+                    onOpenNameGen = { showNameGen = true },
                     onOpenSymbols = { showQuickSymbols = true },
                     onFormatParagraph = { applyParagraphFormat() },
                 )
@@ -575,6 +587,23 @@ fun WriterScreen(
                 settings.dialogueHighlightColorHex = colorHex
             },
             onDismiss = { showHighlightSheet = false },
+        )
+    }
+
+    if (showNameGen) {
+        NameGenSheet(
+            onDismiss = { showNameGen = false },
+            onPick = { name ->
+                showNameGen = false
+                if (currentChapter == null) {
+                    context.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText("取名", name))
+                    localMessage = "已复制：$name"
+                } else {
+                    insertAtCursor(name)
+                    localMessage = "已插入：$name"
+                }
+            },
         )
     }
 

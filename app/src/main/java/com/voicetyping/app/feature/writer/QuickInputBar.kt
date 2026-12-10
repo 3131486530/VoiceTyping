@@ -27,12 +27,13 @@ import androidx.compose.ui.unit.dp
  * 快捷输入栏。
  *
  * 常驻在正文下方：左侧横向滚动的标点按键点按即插入光标处，
- * 右侧两个入口分别打开符号面板与段落整理，替代顶栏菜单里的深层入口。
+ * 右侧三个入口分别打开随机取名、符号面板与段落整理，省去顶栏菜单里的深层跳转。
  */
 @Composable
 fun QuickInputBar(
     symbols: List<PunctuationSymbol>,
     onInsertSymbol: (PunctuationSymbol) -> Unit,
+    onOpenNameGen: () -> Unit,
     onOpenSymbols: () -> Unit,
     onFormatParagraph: () -> Unit,
 ) {
@@ -52,6 +53,7 @@ fun QuickInputBar(
                 BarKey(symbol = symbol, onClick = { onInsertSymbol(symbol) })
             }
         }
+        TextButton(onClick = onOpenNameGen) { Text("取名") }
         TextButton(onClick = onOpenSymbols) { Text("符号") }
         TextButton(onClick = onFormatParagraph) { Text("整理") }
     }
