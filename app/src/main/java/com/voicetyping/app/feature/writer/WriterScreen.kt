@@ -82,8 +82,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.voicetyping.app.data.ChapterMeta
+import com.voicetyping.app.data.SensitiveWordStore
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
+import kotlinx.coroutines.delay
 import com.voicetyping.app.feature.namegen.NameGenSheet
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -158,6 +160,17 @@ fun WriterScreen(
     var wordCorner by remember { mutableStateOf(0) }
     var speedBase by remember { mutableStateOf(0) }
     var speedStart by remember { mutableStateOf(System.currentTimeMillis()) }
+    val sensitiveWordStore = remember { SensitiveWordStore(context) }
+    var sensitiveWords by remember { mutableStateOf(sensitiveWordStore.words) }
+    var sensitiveEnabled by remember { mutableStateOf(sensitiveWordStore.enabled) }
+    var sensitiveColorHex by remember { mutableStateOf(sensitiveWordStore.colorHex) }
+    var showSensitiveWords by remember { mutableStateOf(false) }
+    var showSensitiveWordEditor by remember { mutableStateOf(false) }
+    var sensitiveScanning by remember { mutableStateOf(false) }
+    var sensitiveRescanTick by remember { mutableStateOf(0) }
+    var sensitiveResults by remember { mutableStateOf(emptyList<SensitiveWordResult>()) }
+    var chapterSensitiveHits by remember { mutableStateOf(0) }
+    var caretTarget by remember { mutableStateOf<Int?>(null) }
 
     val editorText = fieldState.text.toString()
     val highlightGroups = remember(highlightConfig, dialogueHighlight, dialogueColorHex) {
@@ -208,6 +221,24 @@ fun WriterScreen(
         } else {
             ((wordCountNow - speedBase).coerceAtLeast(0) * 60 / elapsed).toInt()
         }
+    }
+
+    // 面板打开、词库变更或手动重扫时，扫描全书章节
+    LaunchedEffect(showSensitiveWords, sensitiveWords, sensitiveRescanTick) {
+        if (!showSensitiveWords) return@LaunchedEffect
+        sensitiveScanning = true
+        sensitiveResults = viewModel.scanSensitiveWords(sensitiveWords)
+        sensitiveScanning = false
+    }
+
+    // 启用后统计当前章节命中数，输入停顿后再算，避免逐键扫描
+    LaunchedEffect(editorText, sensitiveWords, sensitiveEnabled) {
+        if (!sensitiveEnabled || sensitiveWords.isEmpty() || editorText.isEmpty()) {
+            chapterSensitiveHits = 0
+            return@LaunchedEffect
+        }
+        delay(350L)
+        chapterSensitiveHits = countSensitiveWords(editorText, sensitiveWords)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -314,7 +345,16 @@ fun WriterScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            text = "${saveLabel(saveState)} · ${countWords(text)} 字",
+                            text = buildString {
+                                append(saveLabel(saveState))
+                                append(" · ")
+                                append(countWords(text))
+                                append(" 字")
+                                if (sensitiveEnabled && chapterSensitiveHits > 0) {
+                                    append(" · 敏感词 ")
+                                    append(chapterSensitiveHits)
+                                }
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = if (layout.chapterTitleLeftAligned) TextAlign.Start else TextAlign.Center,
@@ -383,6 +423,13 @@ fun WriterScreen(
                                 onClick = {
                                     showFormatMenu = false
                                     showAutoReplaceSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("敏感词检测") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    showSensitiveWords = true
                                 },
                             )
                         }
@@ -479,6 +526,8 @@ fun WriterScreen(
                     highlightRanges = highlightRanges,
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
+                    caretTarget = caretTarget,
+                    onCaretConsumed = { caretTarget = null },
                 )
             }
 
@@ -623,6 +672,42 @@ fun WriterScreen(
         )
     }
 
+    if (showSensitiveWords) {
+        SensitiveWordSheet(
+            scanning = sensitiveScanning,
+            results = sensitiveResults,
+            words = sensitiveWords,
+            enabled = sensitiveEnabled,
+            colorHex = sensitiveColorHex,
+            onEnabledChange = { enabled ->
+                sensitiveEnabled = enabled
+                sensitiveWordStore.enabled = enabled
+            },
+            onColorChange = { hex ->
+                sensitiveColorHex = hex
+                sensitiveWordStore.colorHex = hex
+            },
+            onEditWords = { showSensitiveWordEditor = true },
+            onRescan = { sensitiveRescanTick++ },
+            onJump = { result, hit ->
+                showSensitiveWords = false
+                viewModel.openChapter(result.chapterId)
+                caretTarget = hit.firstMatchOffset
+            },
+            onDismiss = { showSensitiveWords = false },
+        )
+    }
+    if (showSensitiveWordEditor) {
+        SensitiveWordEditorDialog(
+            initialWords = sensitiveWords,
+            onDismiss = { showSensitiveWordEditor = false },
+            onSave = { updated ->
+                sensitiveWords = updated
+                sensitiveWordStore.words = updated
+                showSensitiveWordEditor = false
+            },
+        )
+    }
     if (showParagraphFormat) {
         ParagraphFormatSheet(
             store = settings,
@@ -865,6 +950,8 @@ private fun ChapterEditor(
     highlightRanges: List<HighlightRange> = emptyList(),
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
+    caretTarget: Int? = null,
+    onCaretConsumed: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
     var lastReported by remember { mutableStateOf(text) }
@@ -874,6 +961,13 @@ private fun ChapterEditor(
             lastReported = text
             fieldState.setTextAndPlaceCursorAtEnd(text)
         }
+    }
+    // 跳转定位：正文同步完成后再落光标，避免定位到旧文本
+    LaunchedEffect(caretTarget, text) {
+        val target = caretTarget ?: return@LaunchedEffect
+        if (fieldState.text.toString() != text) return@LaunchedEffect
+        fieldState.edit { selection = TextRange(target.coerceIn(0, fieldState.text.length)) }
+        onCaretConsumed()
     }
     LaunchedEffect(fieldState, autoReplaceEnabled, replacementRules) {
         var previous = fieldState.text.toString()

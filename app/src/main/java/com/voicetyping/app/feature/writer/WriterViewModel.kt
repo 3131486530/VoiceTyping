@@ -13,8 +13,10 @@ import com.voicetyping.app.data.ChapterWordCountStore
 import com.voicetyping.app.data.WritingStatsStore
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -260,6 +262,36 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     }
 
     fun currentWordCount(): Int = countWords(_text.value)
+
+    /**
+     * 扫描全书章节，返回命中敏感词的章节结果。
+     *
+     * 无词库时直接返回空列表；单章读取失败会被跳过，不影响其余章节。
+     */
+    suspend fun scanSensitiveWords(words: List<String>): List<SensitiveWordResult> {
+        if (words.isEmpty()) return emptyList()
+        val targets = _chapters.value.filter { it.deletedAt == null }.sortedBy { it.order }
+        return withContext(Dispatchers.IO) {
+            targets.mapNotNull { chapter ->
+                val content = runCatching { store.readContent(bookId, chapter.id) }
+                    .getOrNull()
+                    .orEmpty()
+                if (content.isEmpty()) return@mapNotNull null
+                val hits = scanSensitiveContent(content, words)
+                if (hits.isEmpty()) {
+                    null
+                } else {
+                    SensitiveWordResult(
+                        chapterId = chapter.id,
+                        title = chapter.title,
+                        order = chapter.order,
+                        totalMatches = hits.sumOf { it.matchCount },
+                        hits = hits,
+                    )
+                }
+            }
+        }
+    }
 
     companion object {
         private const val AUTO_SAVE_DELAY_MS = 600L
