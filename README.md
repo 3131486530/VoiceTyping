@@ -7,7 +7,23 @@
 - Kotlin 2.1 / Jetpack Compose（Material 3）
 - Navigation Compose
 - ViewModel + StateFlow
+- kotlinx.serialization（书籍元信息）
 - 构建：Gradle 版本目录统一锁版
+
+## 已实现
+
+- 书架：作品网格、新建 / 重命名 / 删除，字数与更新时间展示
+- 写作台：章节切换、正文编辑、600ms 防抖自动保存、切后台立即落盘
+- 章节管理：新建 / 重命名 / 删除，字数按非空白字符统计
+
+## 数据存放
+
+应用私有目录 `filesDir/library/<bookId>/`：
+
+- `book.json`：书籍元信息 + 章节列表
+- `chapters/<chapterId>.txt`：章节正文纯文本
+
+写入统一走 `.tmp` + rename，避免掉电产生半截文件。
 
 ## 构建
 

@@ -33,10 +33,10 @@ jobs:
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
       - name: Rename artifact
-        run: cp app/build/outputs/apk/debug/app-debug.apk "voicetyping-0.1.0-android-debug.apk"
+        run: cp app/build/outputs/apk/debug/app-debug.apk "voicetyping-android-debug.apk"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: voicetyping-android-debug
-          path: voicetyping-0.1.0-android-debug.apk
+          path: voicetyping-android-debug.apk

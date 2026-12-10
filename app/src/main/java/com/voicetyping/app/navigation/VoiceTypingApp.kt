@@ -1,25 +1,37 @@
 package com.voicetyping.app.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.voicetyping.app.feature.bookshelf.BookshelfScreen
+import com.voicetyping.app.feature.writer.WriterScreen
 
-object Routes {
-    const val BOOKSHELF = "bookshelf"
-    const val WORKSPACE = "workspace"
-}
+private const val ROUTE_BOOKSHELF = "bookshelf"
+private const val ARG_BOOK_ID = "bookId"
+private const val ROUTE_WRITER = "writer/{$ARG_BOOK_ID}"
+
+private fun writerRoute(bookId: String): String = "writer/$bookId"
 
 @Composable
 fun VoiceTypingApp() {
     val navController = rememberNavController()
-    NavHost(navController = navController, startDestination = Routes.BOOKSHELF) {
-        composable(Routes.BOOKSHELF) {
-            BookshelfScreen(onOpenBook = { navController.navigate(Routes.WORKSPACE) })
+    NavHost(navController = navController, startDestination = ROUTE_BOOKSHELF) {
+        composable(ROUTE_BOOKSHELF) {
+            BookshelfScreen(
+                onOpenBook = { bookId -> navController.navigate(writerRoute(bookId)) },
+            )
         }
-        composable(Routes.WORKSPACE) {
-            PlaceholderScreen(title = "工作台")
+        composable(
+            route = ROUTE_WRITER,
+            arguments = listOf(navArgument(ARG_BOOK_ID) { type = NavType.StringType }),
+        ) { entry ->
+            WriterScreen(
+                bookId = entry.arguments?.getString(ARG_BOOK_ID).orEmpty(),
+                onBack = { navController.popBackStack() },
+            )
         }
     }
 }
