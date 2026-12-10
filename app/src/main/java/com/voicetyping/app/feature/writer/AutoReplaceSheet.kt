@@ -2,7 +2,6 @@ package com.voicetyping.app.feature.writer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,11 +10,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -29,12 +38,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * 自动替换设置卡片：总开关 + 规则列表。
- * 规则改动即时保存，编辑与删除走各自的对话框。
+ * 自动替换设置卡片：总开关 + 规则列表，改动即时保存。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,6 +57,7 @@ fun AutoReplaceSheet(
     var editingIndex by remember { mutableStateOf(-1) }
     var creatingRule by remember { mutableStateOf(false) }
     var deletingIndex by remember { mutableStateOf(-1) }
+    val colorScheme = MaterialTheme.colorScheme
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -55,77 +65,67 @@ fun AutoReplaceSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
         ) {
             Text("自动替换", style = MaterialTheme.typography.titleMedium)
             Text(
                 "输入原文本后自动替换为指定内容",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider()
+            Spacer(Modifier.height(12.dp))
 
-            AutoReplaceLabel("总开关")
+            // 总开关：关闭后规则保留，但输入不再改写
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("启用自动替换", style = MaterialTheme.typography.bodyMedium)
+                Icon(
+                    imageVector = Icons.Filled.Repeat,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    "启用自动替换",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
                 Switch(checked = enabled, onCheckedChange = onEnabledChange)
             }
-            Text(
-                if (enabled) "输入命中触发词时立即改写正文" else "关闭后规则保留，但输入不再改写",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(Modifier.height(12.dp))
             HorizontalDivider()
-            AutoReplaceLabel("替换规则")
-            Text(
-                "共 ${rules.size} 条，已启用 ${rules.count { it.enabled }} 条",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
 
             if (rules.isEmpty()) {
-                Text(
-                    "还没有替换规则",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-                Text(
-                    "添加后，输入原文本会自动替换为指定内容",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                AutoReplaceEmptyState()
+            } else {
+                rules.forEachIndexed { index, rule ->
+                    AutoReplaceRuleTile(
+                        rule = rule,
+                        onToggle = { checked ->
+                            onRulesChange(
+                                rules.toMutableList().also { it[index] = rule.copy(enabled = checked) },
+                            )
+                        },
+                        onEdit = { editingIndex = index },
+                        onDelete = { deletingIndex = index },
+                    )
+                }
             }
 
-            rules.forEachIndexed { index, rule ->
-                AutoReplaceRuleRow(
-                    rule = rule,
-                    onToggle = { checked ->
-                        onRulesChange(
-                            rules.toMutableList().also { it[index] = rule.copy(enabled = checked) },
-                        )
-                    },
-                    onEdit = { editingIndex = index },
-                    onDelete = { deletingIndex = index },
+            Spacer(Modifier.height(12.dp))
+            FilledButton(
+                onClick = { creatingRule = true },
+                modifier = Modifier.fillMaxWidth().height(42.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
                 )
+                Spacer(Modifier.size(8.dp))
+                Text("新增规则")
             }
-
-            Spacer(Modifier.height(6.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { creatingRule = true }) { Text("新增规则") }
-            }
-            Text(
-                "触发词按字面匹配，多条命中时取最长的一条；替换文本不能留空",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 
@@ -141,9 +141,8 @@ fun AutoReplaceSheet(
     }
 
     if (editingIndex in rules.indices) {
-        val origin = rules[editingIndex]
         AutoReplaceRuleDialog(
-            initial = origin,
+            initial = rules[editingIndex],
             onConfirm = { rule ->
                 onRulesChange(rules.toMutableList().also { it[editingIndex] = rule })
                 editingIndex = -1
@@ -163,7 +162,7 @@ fun AutoReplaceSheet(
                     onRulesChange(rules.filterIndexed { index, _ -> index != deletingIndex })
                     deletingIndex = -1
                 }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+                    Text("删除", color = colorScheme.error)
                 }
             },
             dismissButton = {
@@ -174,46 +173,111 @@ fun AutoReplaceSheet(
 }
 
 @Composable
-private fun AutoReplaceRuleRow(
+private fun AutoReplaceEmptyState() {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Repeat,
+            contentDescription = null,
+            modifier = Modifier.size(40.dp),
+            tint = colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "还没有替换规则",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "添加后，输入原文本会自动替换为指定内容",
+            style = MaterialTheme.typography.bodySmall,
+            color = colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
+    }
+}
+
+/** 单条规则：上行原文本，下行替换文本，右侧开关与修改、删除按钮。 */
+@Composable
+private fun AutoReplaceRuleTile(
     rule: TextReplacementRule,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val triggerColor = if (rule.enabled) colorScheme.onSurface else colorScheme.onSurfaceVariant
     val contentColor = if (rule.enabled) {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        colorScheme.onSurfaceVariant
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
     }
+
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .background(
+                color = colorScheme.surfaceContainerHighest.copy(alpha = 0.4f),
+                shape = RoundedCornerShape(10.dp),
+            )
+            .padding(start = 12.dp, top = 10.dp, end = 4.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = rule.trigger,
                 style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = triggerColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (rule.enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
             )
-            Text(
-                text = rule.replacement,
-                style = MaterialTheme.typography.bodySmall,
-                color = contentColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = contentColor,
+                )
+                Spacer(Modifier.size(4.dp))
+                Text(
+                    // 替换文本必填，历史遗留的留空规则已失效
+                    text = if (rule.replacement.isEmpty()) {
+                        "（未填写替换内容，已失效）"
+                    } else {
+                        rule.replacement
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.size(4.dp))
+        Switch(checked = rule.enabled, onCheckedChange = onToggle)
+        IconButton(onClick = onEdit) {
+            Icon(
+                imageVector = Icons.Outlined.Edit,
+                contentDescription = "修改",
+                modifier = Modifier.size(18.dp),
+                tint = colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = rule.enabled, onCheckedChange = onToggle)
-        TextButton(onClick = onEdit) { Text("修改") }
-        TextButton(onClick = onDelete) { Text("删除") }
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = "删除",
+                modifier = Modifier.size(18.dp),
+                tint = colorScheme.error,
+            )
+        }
     }
-    HorizontalDivider()
 }
 
 /** 替换规则编辑对话框：原文本与替换文本均为必填，且不能相同。 */
@@ -225,70 +289,67 @@ private fun AutoReplaceRuleDialog(
 ) {
     var trigger by remember { mutableStateOf(initial?.trigger.orEmpty()) }
     var replacement by remember { mutableStateOf(initial?.replacement.orEmpty()) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    // 原文本与替换文本均必填，且不能相同；保存时保留用户输入的原始字符
+    fun submit() {
+        when {
+            trigger.trim().isEmpty() -> errorMessage = "请输入原文本"
+            replacement.trim().isEmpty() -> errorMessage = "请输入替换文本，不能留空"
+            replacement == trigger -> errorMessage = "替换文本不能与原文本相同"
+            else -> onConfirm(
+                TextReplacementRule(
+                    trigger = trigger,
+                    replacement = replacement,
+                    // 修改时保留原有启用状态
+                    enabled = initial?.enabled ?: true,
+                ),
+            )
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "新增规则" else "修改规则") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                AutoReplaceFieldLabel("原文本")
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = trigger,
                     onValueChange = {
                         trigger = it
-                        errorText = null
+                        if (errorMessage != null) errorMessage = null
                     },
-                    label = { Text("原文本") },
-                    placeholder = { Text("输入时要被替换的文字") },
+                    placeholder = { Text("输入需要被替换的文本") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(16.dp))
+                AutoReplaceFieldLabel("替换为")
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = replacement,
                     onValueChange = {
                         replacement = it
-                        errorText = null
+                        if (errorMessage != null) errorMessage = null
                     },
-                    label = { Text("替换文本") },
-                    placeholder = { Text("自动改写成的文字") },
-                    minLines = 2,
+                    placeholder = { Text("输入替换后的文本（必填）") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                errorText?.let { text ->
+                errorMessage?.let { message ->
                     Text(
-                        text,
-                        style = MaterialTheme.typography.labelSmall,
+                        message,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 6.dp),
+                        modifier = Modifier.padding(top = 8.dp),
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    if (trigger.trim().isEmpty()) {
-                        errorText = "请输入原文本"
-                        return@TextButton
-                    }
-                    if (replacement.trim().isEmpty()) {
-                        errorText = "请输入替换文本，不能留空"
-                        return@TextButton
-                    }
-                    if (replacement == trigger) {
-                        errorText = "替换文本不能与原文本相同"
-                        return@TextButton
-                    }
-                    onConfirm(
-                        TextReplacementRule(
-                            trigger = trigger,
-                            replacement = replacement,
-                            enabled = initial?.enabled ?: true,
-                        ),
-                    )
-                },
-            ) { Text("保存") }
+            FilledButton(onClick = { submit() }) { Text("保存") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
@@ -297,17 +358,11 @@ private fun AutoReplaceRuleDialog(
 }
 
 @Composable
-private fun AutoReplaceLabel(text: String) {
-    Row(
-        modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = 3.dp, height = 14.dp)
-                .background(MaterialTheme.colorScheme.primary),
-        )
-        Text(text, style = MaterialTheme.typography.titleSmall)
-    }
+private fun AutoReplaceFieldLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
