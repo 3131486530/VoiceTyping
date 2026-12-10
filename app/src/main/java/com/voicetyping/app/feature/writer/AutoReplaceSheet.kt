@@ -21,7 +21,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledButton
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -114,7 +114,7 @@ fun AutoReplaceSheet(
             }
 
             Spacer(Modifier.height(12.dp))
-            FilledButton(
+            Button(
                 onClick = { creatingRule = true },
                 modifier = Modifier.fillMaxWidth().height(42.dp),
             ) {
@@ -349,7 +349,7 @@ private fun AutoReplaceRuleDialog(
             }
         },
         confirmButton = {
-            FilledButton(onClick = { submit() }) { Text("保存") }
+            Button(onClick = { submit() }) { Text("保存") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
