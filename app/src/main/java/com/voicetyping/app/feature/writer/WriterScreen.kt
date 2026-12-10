@@ -71,6 +71,7 @@ import com.voicetyping.app.data.countWords
 import kotlin.math.roundToInt
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.snapshotFlow
 
