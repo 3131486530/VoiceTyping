@@ -1,5 +1,8 @@
 package com.voicetyping.app.feature.writer
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -116,6 +119,18 @@ fun WriterScreen(
     var titleLeftAligned by remember { mutableStateOf(settings.chapterTitleLeftAligned) }
     var titleColor by remember { mutableIntStateOf(settings.chapterTitleColor) }
 
+    var showQuickSymbols by remember { mutableStateOf(false) }
+    var showQuickPhrases by remember { mutableStateOf(false) }
+    var showSymbolEditor by remember { mutableStateOf(false) }
+    var showPhraseManager by remember { mutableStateOf(false) }
+
+    var quickSymbolsText by remember { mutableStateOf(settings.quickInputSymbolsText) }
+    val quickSymbols = remember(quickSymbolsText) {
+        PunctuationSymbols.parseSymbolList(quickSymbolsText)
+    }
+    var quickPhrases by remember { mutableStateOf(QuickPhrases.parse(settings.quickPhrasesJson)) }
+    var punctuationAutoComplete by remember { mutableStateOf(settings.punctuationAutoComplete) }
+
     var renamingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
     var renameTitle by remember { mutableStateOf("") }
     var deletingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
@@ -224,6 +239,34 @@ fun WriterScreen(
             selection = TextRange(output.cursorOffset.coerceIn(0, output.text.length))
         }
         localMessage = "已按规则整理段落"
+    }
+
+    fun insertAtCursor(raw: String) {
+        if (currentChapter == null) {
+            localMessage = "请先打开要输入的章节"
+            return
+        }
+        fieldState.edit {
+            val start = selection.start.coerceIn(0, length)
+            val end = selection.end.coerceIn(start, length)
+            replace(start, end, raw)
+            selection = TextRange(start + raw.length)
+        }
+    }
+
+    fun insertSymbol(symbol: PunctuationSymbol) {
+        val raw = if (symbol.isPairStart && punctuationAutoComplete) {
+            symbol.symbol + symbol.closing.orEmpty()
+        } else {
+            symbol.symbol
+        }
+        insertAtCursor(raw)
+    }
+
+    fun copyPhrase(phrase: QuickPhrase) {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        manager?.setPrimaryClip(ClipData.newPlainText("快捷短语", phrase.content))
+        localMessage = "已复制：${phrase.label}"
     }
 
     BackHandler {
@@ -409,6 +452,13 @@ fun WriterScreen(
                 )
             }
             }
+            QuickInputBar(
+                symbols = quickSymbols,
+                onInsertSymbol = { insertSymbol(it) },
+                onOpenSymbols = { showQuickSymbols = true },
+                onOpenPhrases = { showQuickPhrases = true },
+                onFormatParagraph = { applyParagraphFormat() },
+            )
         }
     }
 
@@ -503,6 +553,71 @@ fun WriterScreen(
                 showParagraphFormat = false
             },
             onDismiss = { showParagraphFormat = false },
+        )
+    }
+
+    if (showQuickSymbols) {
+        QuickSymbolSheet(
+            symbols = quickSymbols,
+            autoComplete = punctuationAutoComplete,
+            onToggleAutoComplete = { enabled ->
+                punctuationAutoComplete = enabled
+                settings.punctuationAutoComplete = enabled
+            },
+            onPick = { symbol ->
+                showQuickSymbols = false
+                insertSymbol(symbol)
+            },
+            onEditSymbols = {
+                showQuickSymbols = false
+                showSymbolEditor = true
+            },
+            onDismiss = { showQuickSymbols = false },
+        )
+    }
+
+    if (showSymbolEditor) {
+        SymbolEditorDialog(
+            initialText = quickSymbolsText
+                ?: PunctuationSymbols.formatSymbolList(quickSymbols),
+            onSave = { raw ->
+                val formatted = PunctuationSymbols.formatSymbolList(
+                    PunctuationSymbols.parseSymbolList(raw),
+                )
+                quickSymbolsText = formatted
+                settings.quickInputSymbolsText = formatted
+                showSymbolEditor = false
+                localMessage = "符号列表已更新"
+            },
+            onDismiss = { showSymbolEditor = false },
+        )
+    }
+
+    if (showQuickPhrases) {
+        QuickPhraseSheet(
+            phrases = quickPhrases,
+            onPick = { phrase ->
+                showQuickPhrases = false
+                if (currentChapter == null) copyPhrase(phrase) else insertAtCursor(phrase.content)
+            },
+            onManage = {
+                showQuickPhrases = false
+                showPhraseManager = true
+            },
+            onDismiss = { showQuickPhrases = false },
+        )
+    }
+
+    if (showPhraseManager) {
+        QuickPhraseManagerDialog(
+            phrases = quickPhrases,
+            onSave = { updated ->
+                quickPhrases = updated
+                settings.quickPhrasesJson = QuickPhrases.toJson(updated)
+                showPhraseManager = false
+                localMessage = "快捷短语已保存"
+            },
+            onDismiss = { showPhraseManager = false },
         )
     }
 

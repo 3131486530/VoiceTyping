@@ -86,8 +86,38 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_BLANK_LINE, value).apply()
         }
 
+    // ---- 快捷输入栏 ----
+
+    /** 自定义符号列表文本，null 表示沿用默认符号表 */
+    var quickInputSymbolsText: String?
+        get() = prefs.getString(KEY_QUICK_SYMBOLS, null)
+        set(value) {
+            prefs.edit().apply {
+                if (value == null) remove(KEY_QUICK_SYMBOLS) else putString(KEY_QUICK_SYMBOLS, value)
+            }.apply()
+        }
+
+    /** 标点自动补全：成对符号一次插入左右两个符号 */
+    var punctuationAutoComplete: Boolean
+        get() = prefs.getBoolean(KEY_PUNCTUATION_AUTO_COMPLETE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_PUNCTUATION_AUTO_COMPLETE, value).apply()
+        }
+
+    /** 快捷短语列表的 JSON 文本 */
+    var quickPhrasesJson: String?
+        get() = prefs.getString(KEY_QUICK_PHRASES, null)
+        set(value) {
+            prefs.edit().apply {
+                if (value == null) remove(KEY_QUICK_PHRASES) else putString(KEY_QUICK_PHRASES, value)
+            }.apply()
+        }
+
     companion object {
         private const val KEY_FONT_SIZE = "font_size_sp"
+        private const val KEY_QUICK_SYMBOLS = "quick_input_symbols"
+        private const val KEY_PUNCTUATION_AUTO_COMPLETE = "punctuation_auto_complete"
+        private const val KEY_QUICK_PHRASES = "quick_phrases"
         private const val KEY_LINE_HEIGHT = "line_height_scale"
         private const val KEY_TITLE_FONT_SIZE = "chapter_title_font_size"
         private const val KEY_TITLE_LEFT_ALIGNED = "chapter_title_left_aligned"
