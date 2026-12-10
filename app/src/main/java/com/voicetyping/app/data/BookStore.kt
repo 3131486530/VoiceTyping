@@ -75,6 +75,45 @@ class BookStore(context: Context) {
         }
     }
 
+    /**
+     * 一次性导入整本小说：章节按传入顺序落盘，只写一次 book.json。
+     * 传入空列表时退化为一部只有一章的空作品。
+     */
+    suspend fun importBook(title: String, chapters: List<ImportedChapter>): BookIndex =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val now = System.currentTimeMillis()
+                val bookId = newId()
+                chaptersDir(bookId).mkdirs()
+                val source = chapters.ifEmpty { listOf(ImportedChapter(title = "", content = "")) }
+                val metas = source.mapIndexed { position, chapter ->
+                    val chapterId = newId()
+                    writeTextAtomic(chapterFile(bookId, chapterId), chapter.content)
+                    ChapterMeta(
+                        id = chapterId,
+                        bookId = bookId,
+                        title = chapter.title.trim().ifBlank { chapterTitle(position + 1) },
+                        order = position,
+                        wordCount = countWords(chapter.content),
+                        updatedAt = now,
+                    )
+                }
+                val index = BookIndex(
+                    book = BookMeta(
+                        id = bookId,
+                        title = title.trim().ifBlank { "未命名作品" },
+                        createdAt = now,
+                        updatedAt = now,
+                        chapterCount = metas.size,
+                        wordCount = metas.sumOf { it.wordCount },
+                    ),
+                    chapters = metas,
+                )
+                writeIndex(bookId, index)
+                index
+            }
+        }
+
     suspend fun renameBook(bookId: String, title: String): BookIndex? = withContext(Dispatchers.IO) {
         lock.withLock {
             val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock null

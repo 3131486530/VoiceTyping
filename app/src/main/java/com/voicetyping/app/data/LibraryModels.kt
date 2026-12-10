@@ -50,5 +50,11 @@ data class TrashData(
     val count: Int get() = books.size + chapters.size
 }
 
+/** 导入时的一章：标题与正文，只在内存中流转，不落 JSON。 */
+data class ImportedChapter(
+    val title: String,
+    val content: String,
+)
+
 /** 统计正文有效字数：不计空白字符。 */
 fun countWords(text: String): Int = text.count { !it.isWhitespace() }

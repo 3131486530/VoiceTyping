@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -61,6 +62,7 @@ fun BookshelfScreen(
     onOpenBook: (String) -> Unit,
     onOpenTrash: () -> Unit,
     onOpenStats: () -> Unit,
+    onOpenSettings: () -> Unit,
     viewModel: BookshelfViewModel = viewModel(),
 ) {
     val books by viewModel.books.collectAsStateWithLifecycle()
@@ -103,6 +105,9 @@ fun BookshelfScreen(
                     }
                     IconButton(onClick = onOpenTrash) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = "回收站")
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Outlined.Settings, contentDescription = "设置")
                     }
                 },
             )
