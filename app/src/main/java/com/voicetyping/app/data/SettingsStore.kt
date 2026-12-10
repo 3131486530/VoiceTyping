@@ -200,6 +200,22 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_DIALOGUE_COLOR, value).apply()
         }
 
+    /** 自动替换总开关，默认关闭 */
+    var autoReplaceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_REPLACE_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_REPLACE_ENABLED, value).apply()
+        }
+
+    /** 自动替换规则列表的 JSON 文本 */
+    var autoReplaceRulesJson: String?
+        get() = prefs.getString(KEY_AUTO_REPLACE_RULES, null)
+        set(value) {
+            prefs.edit().apply {
+                if (value == null) remove(KEY_AUTO_REPLACE_RULES) else putString(KEY_AUTO_REPLACE_RULES, value)
+            }.apply()
+        }
+
     var quickInputVisible: Boolean
         get() = prefs.getBoolean(KEY_QUICK_INPUT_VISIBLE, true)
         set(value) {
@@ -233,6 +249,8 @@ class SettingsStore(context: Context) {
         private const val KEY_HIGHLIGHT_CONFIG = "custom_highlight_config"
         private const val KEY_DIALOGUE_HIGHLIGHT = "dialogue_highlight_enabled"
         private const val KEY_DIALOGUE_COLOR = "dialogue_highlight_color"
+        private const val KEY_AUTO_REPLACE_ENABLED = "auto_replace_enabled"
+        private const val KEY_AUTO_REPLACE_RULES = "auto_replace_rules"
 
         const val MIN_FONT_SIZE = 14f
         const val MAX_FONT_SIZE = 26f

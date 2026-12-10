@@ -138,6 +138,12 @@ fun WriterScreen(
     var dialogueHighlight by remember { mutableStateOf(settings.dialogueHighlightEnabled) }
     var dialogueColorHex by remember { mutableStateOf(settings.dialogueHighlightColorHex) }
 
+    var showAutoReplaceSheet by remember { mutableStateOf(false) }
+    var autoReplaceEnabled by remember { mutableStateOf(settings.autoReplaceEnabled) }
+    var autoReplaceRules by remember {
+        mutableStateOf(TextReplacementRule.parseList(settings.autoReplaceRulesJson))
+    }
+
     var quickSymbolsText by remember { mutableStateOf(settings.quickInputSymbolsText) }
     val quickSymbols = remember(quickSymbolsText) {
         PunctuationSymbols.parseSymbolList(quickSymbolsText)
@@ -371,6 +377,13 @@ fun WriterScreen(
                                     showHighlightSheet = true
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text("自动替换") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    showAutoReplaceSheet = true
+                                },
+                            )
                         }
                     }
                 },
@@ -467,6 +480,8 @@ fun WriterScreen(
                     lineHeightScale = lineHeightScale,
                     layout = layout,
                     highlightRanges = highlightRanges,
+                    autoReplaceEnabled = autoReplaceEnabled,
+                    replacementRules = autoReplaceRules,
                 )
             }
 
@@ -575,6 +590,22 @@ fun WriterScreen(
                 settings.dialogueHighlightColorHex = colorHex
             },
             onDismiss = { showHighlightSheet = false },
+        )
+    }
+
+    if (showAutoReplaceSheet) {
+        AutoReplaceSheet(
+            enabled = autoReplaceEnabled,
+            rules = autoReplaceRules,
+            onEnabledChange = { enabled ->
+                autoReplaceEnabled = enabled
+                settings.autoReplaceEnabled = enabled
+            },
+            onRulesChange = { updated ->
+                autoReplaceRules = updated
+                settings.autoReplaceRulesJson = TextReplacementRule.toJsonString(updated)
+            },
+            onDismiss = { showAutoReplaceSheet = false },
         )
     }
 
@@ -846,6 +877,8 @@ private fun ChapterEditor(
     lineHeightScale: Float,
     layout: LayoutOptions,
     highlightRanges: List<HighlightRange> = emptyList(),
+    autoReplaceEnabled: Boolean = false,
+    replacementRules: List<TextReplacementRule> = emptyList(),
 ) {
     val scrollState = rememberScrollState()
     var lastReported by remember { mutableStateOf(text) }
@@ -856,11 +889,22 @@ private fun ChapterEditor(
             fieldState.setTextAndPlaceCursorAtEnd(text)
         }
     }
-    LaunchedEffect(fieldState) {
+    LaunchedEffect(fieldState, autoReplaceEnabled, replacementRules) {
+        var previous = fieldState.text.toString()
         snapshotFlow { fieldState.text.toString() }.collect { value ->
-            if (value != lastReported) {
-                lastReported = value
-                onTextChange(value)
+            var latest = value
+            // 命中替换规则就在本次变更里直接改写，随后的快照会带回改写结果
+            if (latest != previous &&
+                autoReplaceEnabled &&
+                replacementRules.isNotEmpty() &&
+                AutoReplacer.applyIfMatched(fieldState, previous, replacementRules)
+            ) {
+                latest = fieldState.text.toString()
+            }
+            previous = latest
+            if (latest != lastReported) {
+                lastReported = latest
+                onTextChange(latest)
             }
         }
     }
