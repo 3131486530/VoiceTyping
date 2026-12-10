@@ -113,6 +113,78 @@ class SettingsStore(context: Context) {
             }.apply()
         }
 
+    /** 正文字间距，单位 sp，可为负值 */
+    var letterSpacingSp: Float
+        get() = prefs.getFloat(KEY_LETTER_SPACING, DEFAULT_LETTER_SPACING)
+        set(value) {
+            prefs.edit()
+                .putFloat(KEY_LETTER_SPACING, value.coerceIn(MIN_LETTER_SPACING, MAX_LETTER_SPACING))
+                .apply()
+        }
+
+    /** 正文顶边距，占编辑区高度的百分比 */
+    var topMarginPercent: Float
+        get() = prefs.getFloat(KEY_TOP_MARGIN, DEFAULT_TOP_MARGIN)
+        set(value) {
+            prefs.edit().putFloat(KEY_TOP_MARGIN, value.coerceIn(0f, 50f)).apply()
+        }
+
+    /** 正文左右边距，占编辑区宽度的百分比 */
+    var horizontalMarginPercent: Float
+        get() = prefs.getFloat(KEY_HORIZONTAL_MARGIN, DEFAULT_HORIZONTAL_MARGIN)
+        set(value) {
+            prefs.edit().putFloat(KEY_HORIZONTAL_MARGIN, value.coerceIn(0f, 40f)).apply()
+        }
+
+    /** 正文底边距，占编辑区高度的百分比 */
+    var bottomMarginPercent: Float
+        get() = prefs.getFloat(KEY_BOTTOM_MARGIN, DEFAULT_BOTTOM_MARGIN)
+        set(value) {
+            prefs.edit().putFloat(KEY_BOTTOM_MARGIN, value.coerceIn(0f, 100f)).apply()
+        }
+
+    /** 是否在正文顶部显示章节标题 */
+    var showChapterTitle: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_TITLE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_TITLE, value).apply()
+        }
+
+    /** 章节标题顶边距，单位 dp */
+    var chapterTitleTopMarginDp: Float
+        get() = prefs.getFloat(KEY_TITLE_TOP_MARGIN, 0f)
+        set(value) {
+            prefs.edit().putFloat(KEY_TITLE_TOP_MARGIN, value.coerceIn(0f, 50f)).apply()
+        }
+
+    /** 滚动条是否常驻显示 */
+    var scrollbarAlwaysVisible: Boolean
+        get() = prefs.getBoolean(KEY_SCROLLBAR_ALWAYS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SCROLLBAR_ALWAYS, value).apply()
+        }
+
+    /** 专注模式：淡化当前段落以外的正文 */
+    var focusModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_FOCUS_MODE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_FOCUS_MODE, value).apply()
+        }
+
+    /** 首行缩进是否用全角空格实现 */
+    var fullWidthSpaceIndentEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SPACE_INDENT, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SPACE_INDENT, value).apply()
+        }
+
+    /** 快捷输入栏是否默认展开 */
+    var quickInputVisible: Boolean
+        get() = prefs.getBoolean(KEY_QUICK_INPUT_VISIBLE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_QUICK_INPUT_VISIBLE, value).apply()
+        }
+
     companion object {
         private const val KEY_FONT_SIZE = "font_size_sp"
         private const val KEY_QUICK_SYMBOLS = "quick_input_symbols"
@@ -127,14 +199,32 @@ class SettingsStore(context: Context) {
         private const val KEY_REFLOW_ENABLED = "paragraph_reflow_enabled"
         private const val KEY_CHAR_INDENT = "paragraph_char_indent"
         private const val KEY_BLANK_LINE = "paragraph_blank_line"
+        private const val KEY_LETTER_SPACING = "letter_spacing_sp"
+        private const val KEY_TOP_MARGIN = "layout_top_margin_percent"
+        private const val KEY_HORIZONTAL_MARGIN = "layout_horizontal_margin_percent"
+        private const val KEY_BOTTOM_MARGIN = "layout_bottom_margin_percent"
+        private const val KEY_SHOW_TITLE = "layout_show_chapter_title"
+        private const val KEY_TITLE_TOP_MARGIN = "layout_title_top_margin_dp"
+        private const val KEY_SCROLLBAR_ALWAYS = "layout_scrollbar_always_visible"
+        private const val KEY_FOCUS_MODE = "layout_focus_mode"
+        private const val KEY_SPACE_INDENT = "paragraph_space_indent"
+        private const val KEY_QUICK_INPUT_VISIBLE = "quick_input_visible"
 
         const val MIN_FONT_SIZE = 14f
         const val MAX_FONT_SIZE = 26f
         const val DEFAULT_FONT_SIZE = 18f
 
-        const val MIN_LINE_HEIGHT = 1.2f
-        const val MAX_LINE_HEIGHT = 2.2f
-        const val DEFAULT_LINE_HEIGHT = 1.6f
+        const val MIN_LINE_HEIGHT = 1.0f
+        const val MAX_LINE_HEIGHT = 3.0f
+        const val DEFAULT_LINE_HEIGHT = 1.8f
+
+        const val MIN_LETTER_SPACING = -2f
+        const val MAX_LETTER_SPACING = 8f
+        const val DEFAULT_LETTER_SPACING = 0.7f
+
+        const val DEFAULT_TOP_MARGIN = 0f
+        const val DEFAULT_HORIZONTAL_MARGIN = 8.5f
+        const val DEFAULT_BOTTOM_MARGIN = 40f
 
         const val MIN_TITLE_FONT_SIZE = 12f
         const val MAX_TITLE_FONT_SIZE = 48f

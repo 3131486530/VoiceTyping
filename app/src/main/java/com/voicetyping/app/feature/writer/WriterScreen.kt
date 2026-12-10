@@ -5,6 +5,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -107,17 +118,14 @@ fun WriterScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showChapters by remember { mutableStateOf(false) }
-    var showTypography by remember { mutableStateOf(false) }
-    var showTitleFormat by remember { mutableStateOf(false) }
+    var showLayoutFormat by remember { mutableStateOf(false) }
     var showParagraphFormat by remember { mutableStateOf(false) }
     var showFormatMenu by remember { mutableStateOf(false) }
     var localMessage by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
     val settings = remember { SettingsStore(context) }
-    var titleFontSize by remember { mutableFloatStateOf(settings.chapterTitleFontSize) }
-    var titleLeftAligned by remember { mutableStateOf(settings.chapterTitleLeftAligned) }
-    var titleColor by remember { mutableIntStateOf(settings.chapterTitleColor) }
+    var layout by remember { mutableStateOf(LayoutOptions.load(settings)) }
 
     var showQuickSymbols by remember { mutableStateOf(false) }
     var showQuickPhrases by remember { mutableStateOf(false) }
@@ -283,13 +291,13 @@ fun WriterScreen(
                         Text(
                             text = currentChapter?.title ?: bookTitle.ifBlank { "作品" },
                             style = MaterialTheme.typography.titleMedium,
-                            fontSize = titleFontSize.sp,
-                            color = if (titleColor == 0) {
+                            fontSize = layout.chapterTitleFontSizeSp.sp,
+                            color = if (layout.chapterTitleColorArgb == 0) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {
-                                Color(titleColor)
+                                Color(layout.chapterTitleColorArgb)
                             },
-                            textAlign = if (titleLeftAligned) TextAlign.Start else TextAlign.Center,
+                            textAlign = if (layout.chapterTitleLeftAligned) TextAlign.Start else TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth(),
@@ -298,7 +306,7 @@ fun WriterScreen(
                             text = "${saveLabel(saveState)} · ${countWords(text)} 字",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = if (titleLeftAligned) TextAlign.Start else TextAlign.Center,
+                            textAlign = if (layout.chapterTitleLeftAligned) TextAlign.Start else TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -312,7 +320,7 @@ fun WriterScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showTypography = true }) {
+                    IconButton(onClick = { showLayoutFormat = true }) {
                         Icon(Icons.Outlined.FormatSize, contentDescription = "排版设置")
                     }
                     IconButton(onClick = { showChapters = true }) {
@@ -326,13 +334,6 @@ fun WriterScreen(
                             expanded = showFormatMenu,
                             onDismissRequest = { showFormatMenu = false },
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("章节标题格式") },
-                                onClick = {
-                                    showFormatMenu = false
-                                    showTitleFormat = true
-                                },
-                            )
                             DropdownMenuItem(
                                 text = { Text("段落整理") },
                                 onClick = {
@@ -435,8 +436,10 @@ fun WriterScreen(
                     text = text,
                     onTextChange = viewModel::onTextChange,
                     placeholder = "在这里开始写《${currentChapter.title}》…",
+                    chapterTitle = currentChapter.title,
                     fontSizeSp = fontSizeSp,
                     lineHeightScale = lineHeightScale,
+                    layout = layout,
                 )
             }
 
@@ -452,13 +455,15 @@ fun WriterScreen(
                 )
             }
             }
-            QuickInputBar(
-                symbols = quickSymbols,
-                onInsertSymbol = { insertSymbol(it) },
-                onOpenSymbols = { showQuickSymbols = true },
-                onOpenPhrases = { showQuickPhrases = true },
-                onFormatParagraph = { applyParagraphFormat() },
-            )
+            if (layout.quickInputVisible) {
+                QuickInputBar(
+                    symbols = quickSymbols,
+                    onInsertSymbol = { insertSymbol(it) },
+                    onOpenSymbols = { showQuickSymbols = true },
+                    onOpenPhrases = { showQuickPhrases = true },
+                    onFormatParagraph = { applyParagraphFormat() },
+                )
+            }
         }
     }
 
@@ -508,40 +513,22 @@ fun WriterScreen(
         }
     }
 
-    if (showTypography) {
-        TypographySheet(
+    if (showLayoutFormat) {
+        LayoutFormatSheet(
             fontSizeSp = fontSizeSp,
             lineHeightScale = lineHeightScale,
+            layout = layout,
             onFontSizeChange = viewModel::setFontSize,
             onLineHeightChange = viewModel::setLineHeight,
-            onDismiss = { showTypography = false },
-        )
-    }
-
-    if (showTitleFormat) {
-        ChapterTitleFormatSheet(
-            fontSizeSp = titleFontSize,
-            leftAligned = titleLeftAligned,
-            colorArgb = titleColor,
-            onFontSizeChange = { value ->
-                settings.chapterTitleFontSize = value
-                titleFontSize = settings.chapterTitleFontSize
+            onLayoutChange = { next ->
+                layout = next
+                next.saveTo(settings)
             },
-            onAlignChange = { value ->
-                settings.chapterTitleLeftAligned = value
-                titleLeftAligned = value
-            },
-            onColorChange = { value ->
-                settings.chapterTitleColor = value
-                titleColor = value
-            },
-            onReset = {
+            onResetTitleFormat = {
                 settings.resetChapterTitleFormat()
-                titleFontSize = settings.chapterTitleFontSize
-                titleLeftAligned = settings.chapterTitleLeftAligned
-                titleColor = settings.chapterTitleColor
+                layout = LayoutOptions.load(settings)
             },
-            onDismiss = { showTitleFormat = false },
+            onDismiss = { showLayoutFormat = false },
         )
     }
 
@@ -745,95 +732,15 @@ private fun ChapterRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TypographySheet(
-    fontSizeSp: Float,
-    lineHeightScale: Float,
-    onFontSizeChange: (Float) -> Unit,
-    onLineHeightChange: (Float) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-        ) {
-            Text("排版设置", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(16.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("字号", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Text("${fontSizeSp.roundToInt()} sp", style = MaterialTheme.typography.labelLarge)
-            }
-            val fontSizeSliderState = rememberSliderState(
-                value = fontSizeSp,
-                steps = 11,
-                trackRange = SettingsStore.MIN_FONT_SIZE..SettingsStore.MAX_FONT_SIZE,
-            )
-            LaunchedEffect(fontSizeSp) {
-                if (fontSizeSliderState.value != fontSizeSp) {
-                    fontSizeSliderState.value = fontSizeSp
-                }
-            }
-            Slider(
-                state = fontSizeSliderState,
-                onValueChange = onFontSizeChange,
-            )
-
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("行距", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Text(String.format("%.1f 倍", lineHeightScale), style = MaterialTheme.typography.labelLarge)
-            }
-            val lineHeightSliderState = rememberSliderState(
-                value = lineHeightScale,
-                steps = 9,
-                trackRange = SettingsStore.MIN_LINE_HEIGHT..SettingsStore.MAX_LINE_HEIGHT,
-            )
-            LaunchedEffect(lineHeightScale) {
-                if (lineHeightSliderState.value != lineHeightScale) {
-                    lineHeightSliderState.value = lineHeightScale
-                }
-            }
-            Slider(
-                state = lineHeightSliderState,
-                onValueChange = onLineHeightChange,
-            )
-
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-            Spacer(Modifier.height(12.dp))
-
-            Text(
-                text = "夜色很轻，键盘声落在纸上。写作时看到的段落间距，就是这里的样子。",
-                fontSize = fontSizeSp.sp,
-                lineHeight = (fontSizeSp * lineHeightScale).sp,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            Spacer(Modifier.height(16.dp))
-            Row {
-                TextButton(onClick = {
-                    onFontSizeChange(SettingsStore.DEFAULT_FONT_SIZE)
-                    onLineHeightChange(SettingsStore.DEFAULT_LINE_HEIGHT)
-                }) { Text("恢复默认") }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("完成") }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ChapterEditor(
     fieldState: TextFieldState,
     text: String,
     onTextChange: (String) -> Unit,
     placeholder: String,
+    chapterTitle: String,
     fontSizeSp: Float,
     lineHeightScale: Float,
+    layout: LayoutOptions,
 ) {
     val scrollState = rememberScrollState()
     var lastReported by remember { mutableStateOf(text) }
@@ -853,32 +760,163 @@ private fun ChapterEditor(
         }
     }
 
-    BasicTextField(
-        state = fieldState,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        textStyle = MaterialTheme.typography.bodyLarge.copy(
-            color = MaterialTheme.colorScheme.onBackground,
-            fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * lineHeightScale).sp,
-        ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        scrollState = scrollState,
-        decorator = TextFieldDecorator { innerTextField ->
-            if (fieldState.text.isEmpty()) {
+    val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
+        color = MaterialTheme.colorScheme.onBackground,
+        fontSize = fontSizeSp.sp,
+        lineHeight = (fontSizeSp * lineHeightScale).sp,
+        letterSpacing = layout.letterSpacingSp.sp,
+    )
+    val titleColor = if (layout.chapterTitleColorArgb == 0) {
+        MaterialTheme.colorScheme.onBackground
+    } else {
+        Color(layout.chapterTitleColorArgb)
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val sidePadding = maxWidth * (layout.horizontalMarginPercent / 100f)
+        val topPadding = maxHeight * (layout.topMarginPercent / 100f)
+        val bottomPadding = maxHeight * (layout.bottomMarginPercent / 100f)
+        val contentTopPadding = if (layout.showChapterTitle) 4.dp else topPadding
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (layout.showChapterTitle) {
                 Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = fontSizeSp.sp,
-                        lineHeight = (fontSizeSp * lineHeightScale).sp,
+                    text = chapterTitle,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = layout.chapterTitleFontSizeSp.sp,
+                        color = titleColor,
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = if (layout.chapterTitleLeftAligned) {
+                        TextAlign.Start
+                    } else {
+                        TextAlign.Center
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = sidePadding,
+                            end = sidePadding,
+                            top = topPadding + layout.chapterTitleTopMarginDp.dp,
+                            bottom = 6.dp,
+                        ),
                 )
             }
-            innerTextField()
-        },
-    )
+
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                BasicTextField(
+                    state = fieldState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            start = sidePadding,
+                            end = sidePadding,
+                            top = contentTopPadding,
+                            bottom = bottomPadding,
+                        ),
+                    textStyle = bodyStyle,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    scrollState = scrollState,
+                    decorator = TextFieldDecorator { innerTextField ->
+                        if (fieldState.text.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = bodyStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        innerTextField()
+                    },
+                )
+
+                if (scrollState.maxValue > 0 &&
+                    (layout.scrollbarAlwaysVisible || scrollState.value > 0)
+                ) {
+                    val thumbColor = MaterialTheme.colorScheme.outlineVariant
+                    Canvas(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(4.dp)
+                            .padding(vertical = 6.dp),
+                    ) {
+                        val max = scrollState.maxValue.toFloat()
+                        val viewport = size.height
+                        if (max > 0f && viewport > 0f) {
+                            val content = viewport + max
+                            val thumb = (viewport * viewport / content)
+                                .coerceAtLeast(24.dp.toPx())
+                                .coerceAtMost(viewport)
+                            val travel = viewport - thumb
+                            val offset = travel * (scrollState.value / max)
+                            drawRoundRect(
+                                color = thumbColor,
+                                topLeft = Offset(0f, offset),
+                                size = Size(size.width, thumb),
+                                cornerRadius = CornerRadius(size.width / 2f),
+                            )
+                        }
+                    }
+                }
+
+                if (layout.focusModeEnabled && text.isNotEmpty()) {
+                    val measurer = rememberTextMeasurer()
+                    val density = LocalDensity.current
+                    val textWidthPx = with(density) {
+                        (maxWidth - sidePadding * 2).roundToPx()
+                    }.coerceAtLeast(1)
+                    val cursor = fieldState.selection.start.coerceIn(0, text.length)
+                    val lineBreakBefore = if (cursor == 0) -1 else text.lastIndexOf('\n', cursor - 1)
+                    val paragraphStart = lineBreakBefore + 1
+                    val lineBreakAfter = text.indexOf('\n', cursor)
+                    val paragraphEnd = if (lineBreakAfter < 0) text.length else lineBreakAfter
+                    val paragraphLayout = measurer.measure(
+                        text = AnnotatedString(text),
+                        style = bodyStyle,
+                        constraints = Constraints(maxWidth = textWidthPx),
+                    )
+                    val lastIndex = (text.length - 1).coerceAtLeast(0)
+                    val firstLine = paragraphLayout.getLineForOffset(
+                        paragraphStart.coerceIn(0, lastIndex),
+                    )
+                    val lastLine = paragraphLayout.getLineForOffset(
+                        (paragraphEnd - 1).coerceIn(0, lastIndex),
+                    )
+                    val scrollOffset = scrollState.value.toFloat()
+                    val clearTop = paragraphLayout.getLineTop(firstLine) - scrollOffset
+                    val clearBottom = paragraphLayout.getLineBottom(lastLine) - scrollOffset
+                    val maskColor = MaterialTheme.colorScheme.background.copy(alpha = 0.78f)
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = sidePadding,
+                                end = sidePadding,
+                                top = contentTopPadding,
+                                bottom = bottomPadding,
+                            ),
+                    ) {
+                        if (clearTop > 0f) {
+                            drawRect(
+                                color = maskColor,
+                                topLeft = Offset(0f, 0f),
+                                size = Size(size.width, clearTop.coerceAtMost(size.height)),
+                            )
+                        }
+                        if (clearBottom < size.height) {
+                            val maskTop = clearBottom.coerceAtLeast(0f)
+                            drawRect(
+                                color = maskColor,
+                                topLeft = Offset(0f, maskTop),
+                                size = Size(size.width, size.height - maskTop),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
