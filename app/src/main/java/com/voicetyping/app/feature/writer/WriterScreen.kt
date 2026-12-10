@@ -98,6 +98,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.ui.text.TextRange
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,9 +117,13 @@ fun WriterScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val fontSizeSp by viewModel.fontSizeSp.collectAsStateWithLifecycle()
     val lineHeightScale by viewModel.lineHeightScale.collectAsStateWithLifecycle()
+    val history by viewModel.history.collectAsStateWithLifecycle()
+    val historyLoading by viewModel.historyLoading.collectAsStateWithLifecycle()
+    val autoBackupEnabled by viewModel.autoBackupEnabled.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showChapters by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     var showLayoutFormat by remember { mutableStateOf(false) }
     var showParagraphFormat by remember { mutableStateOf(false) }
     var showFormatMenu by remember { mutableStateOf(false) }
@@ -345,6 +350,15 @@ fun WriterScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            viewModel.refreshHistory()
+                            showHistory = true
+                        },
+                        enabled = currentChapter != null,
+                    ) {
+                        Icon(Icons.Outlined.History, contentDescription = "历史版本")
+                    }
                     IconButton(onClick = { showLayoutFormat = true }) {
                         Icon(Icons.Outlined.FormatSize, contentDescription = "排版设置")
                     }
@@ -553,6 +567,19 @@ fun WriterScreen(
                 }
             }
         }
+    }
+
+    if (showHistory) {
+        HistorySheet(
+            chapterTitle = currentChapter?.title.orEmpty(),
+            records = history,
+            loading = historyLoading,
+            autoBackupEnabled = autoBackupEnabled,
+            onToggleAutoBackup = viewModel::setAutoBackupEnabled,
+            onRestore = { viewModel.restoreBackup(it) },
+            onDelete = { viewModel.deleteBackup(it) },
+            onDismiss = { showHistory = false },
+        )
     }
 
     if (showLayoutFormat) {
