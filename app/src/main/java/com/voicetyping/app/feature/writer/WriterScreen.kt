@@ -74,6 +74,12 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.edit
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.text.TextRange
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,6 +105,54 @@ fun WriterScreen(
     var renameTitle by remember { mutableStateOf("") }
     var deletingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
 
+    val fieldState = rememberTextFieldState()
+    var showFind by remember { mutableStateOf(false) }
+    var showReplace by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var replaceQuery by remember { mutableStateOf("") }
+    var caseSensitive by remember { mutableStateOf(false) }
+    var matchIndex by remember { mutableStateOf(0) }
+    var showWordCount by remember { mutableStateOf(false) }
+    var wordCorner by remember { mutableStateOf(0) }
+    var speedBase by remember { mutableStateOf(0) }
+    var speedStart by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    val editorText = fieldState.text.toString()
+    val matches = remember(editorText, findQuery, caseSensitive) {
+        findMatches(editorText, findQuery, caseSensitive)
+    }
+    val safeMatchIndex = if (matches.isEmpty()) {
+        0
+    } else {
+        ((matchIndex % matches.size) + matches.size) % matches.size
+    }
+    val noMatch = findQuery.isNotEmpty() && matches.isEmpty()
+    val matchLabel = when {
+        findQuery.isEmpty() -> ""
+        matches.isEmpty() -> "无结果"
+        else -> "${safeMatchIndex + 1}/${matches.size}"
+    }
+
+    fun selectMatch(index: Int) {
+        if (matches.isEmpty()) return
+        val safe = ((index % matches.size) + matches.size) % matches.size
+        matchIndex = safe
+        val range = matches[safe]
+        fieldState.edit { selection = TextRange(range.first, range.last + 1) }
+    }
+
+    val wordCountNow = countWords(editorText)
+    val bookWordCount = chapters.sumOf { it.wordCount } -
+        (currentChapter?.wordCount ?: 0) + wordCountNow
+    val wordsPerMinute = run {
+        val elapsed = ((System.currentTimeMillis() - speedStart) / 1000).coerceAtLeast(0)
+        if (elapsed < MIN_SPEED_WINDOW_SECONDS) {
+            0
+        } else {
+            ((wordCountNow - speedBase).coerceAtLeast(0) * 60 / elapsed)
+        }
+    }
+
     val currentChapter = chapters.firstOrNull { it.id == currentChapterId }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -110,6 +164,13 @@ fun WriterScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(currentChapterId, loading) {
+        if (!loading) {
+            speedBase = countWords(fieldState.text.toString())
+            speedStart = System.currentTimeMillis()
+        }
     }
 
     LaunchedEffect(message) {
@@ -161,7 +222,63 @@ fun WriterScreen(
             )
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
+            WriterToolRow(
+                canUndo = fieldState.undoState.canUndo,
+                canRedo = fieldState.undoState.canRedo,
+                onUndo = { fieldState.undoState.undo() },
+                onRedo = { fieldState.undoState.redo() },
+                findEnabled = currentChapter != null,
+                onToggleFind = { showFind = !showFind },
+                wordCountActive = showWordCount,
+                onToggleWordCount = { showWordCount = !showWordCount },
+            )
+
+            if (showFind) {
+                FindReplaceBar(
+                    query = findQuery,
+                    onQueryChange = {
+                        findQuery = it
+                        matchIndex = 0
+                        if (it.isNotEmpty()) selectMatch(0)
+                    },
+                    replaceText = replaceQuery,
+                    onReplaceTextChange = { replaceQuery = it },
+                    caseSensitive = caseSensitive,
+                    onToggleCaseSensitive = {
+                        caseSensitive = !caseSensitive
+                        matchIndex = 0
+                    },
+                    matchLabel = matchLabel,
+                    noMatch = noMatch,
+                    showReplace = showReplace,
+                    onToggleReplace = { showReplace = !showReplace },
+                    onPrevious = { selectMatch(safeMatchIndex - 1) },
+                    onNext = { selectMatch(safeMatchIndex + 1) },
+                    onReplaceOne = {
+                        if (matches.isNotEmpty()) {
+                            val range = matches[safeMatchIndex]
+                            fieldState.edit {
+                                replace(range.first, range.last + 1, replaceQuery)
+                                selection = TextRange(range.first + replaceQuery.length)
+                            }
+                        }
+                    },
+                    onReplaceAll = {
+                        if (matches.isNotEmpty()) {
+                            fieldState.edit {
+                                for (range in matches.asReversed()) {
+                                    replace(range.first, range.last + 1, replaceQuery)
+                                }
+                            }
+                            matchIndex = 0
+                        }
+                    },
+                    onClose = { showFind = false },
+                )
+            }
+
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             when {
                 loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
 
@@ -186,12 +303,26 @@ fun WriterScreen(
                 }
 
                 else -> ChapterEditor(
+                    fieldState = fieldState,
                     text = text,
                     onTextChange = viewModel::onTextChange,
                     placeholder = "在这里开始写《${currentChapter.title}》…",
                     fontSizeSp = fontSizeSp,
                     lineHeightScale = lineHeightScale,
                 )
+            }
+
+            if (showWordCount) {
+                WordCountOverlay(
+                    wordCount = wordCountNow,
+                    bookWordCount = bookWordCount,
+                    wordsPerMinute = wordsPerMinute,
+                    modifier = Modifier
+                        .align(wordCorners[wordCorner % wordCorners.size])
+                        .padding(12.dp),
+                    onCycleCorner = { wordCorner = (wordCorner + 1) % wordCorners.size },
+                )
+            }
             }
         }
     }
@@ -459,6 +590,7 @@ private fun TypographySheet(
 
 @Composable
 private fun ChapterEditor(
+    fieldState: TextFieldState,
     text: String,
     onTextChange: (String) -> Unit,
     placeholder: String,
@@ -466,7 +598,6 @@ private fun ChapterEditor(
     lineHeightScale: Float,
 ) {
     val scrollState = rememberScrollState()
-    val fieldState = rememberTextFieldState(text)
     var lastReported by remember { mutableStateOf(text) }
 
     LaunchedEffect(text) {
@@ -511,6 +642,53 @@ private fun ChapterEditor(
         },
     )
 }
+
+@Composable
+private fun WriterToolRow(
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    findEnabled: Boolean,
+    onToggleFind: () -> Unit,
+    wordCountActive: Boolean,
+    onToggleWordCount: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onUndo, enabled = canUndo) {
+            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "撤销")
+        }
+        IconButton(onClick = onRedo, enabled = canRedo) {
+            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "重做")
+        }
+        IconButton(onClick = onToggleFind, enabled = findEnabled) {
+            Icon(Icons.Filled.Search, contentDescription = "查找替换")
+        }
+        IconButton(onClick = onToggleWordCount) {
+            Text(
+                text = "字",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (wordCountActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+    }
+}
+
+private val wordCorners = listOf(
+    Alignment.TopStart,
+    Alignment.TopEnd,
+    Alignment.BottomStart,
+    Alignment.BottomEnd,
+)
+
+private const val MIN_SPEED_WINDOW_SECONDS = 30L
 
 private fun saveLabel(state: SaveState): String = when (state) {
     SaveState.SAVED -> "已保存"
