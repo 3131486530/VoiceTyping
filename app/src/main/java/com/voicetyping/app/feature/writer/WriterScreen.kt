@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Arrangement
@@ -132,6 +133,11 @@ fun WriterScreen(
     var showSymbolEditor by remember { mutableStateOf(false) }
     var showPhraseManager by remember { mutableStateOf(false) }
 
+    var showHighlightSheet by remember { mutableStateOf(false) }
+    var highlightConfig by remember { mutableStateOf(HighlightConfig.parse(settings.highlightConfigJson)) }
+    var dialogueHighlight by remember { mutableStateOf(settings.dialogueHighlightEnabled) }
+    var dialogueColorHex by remember { mutableStateOf(settings.dialogueHighlightColorHex) }
+
     var quickSymbolsText by remember { mutableStateOf(settings.quickInputSymbolsText) }
     val quickSymbols = remember(quickSymbolsText) {
         PunctuationSymbols.parseSymbolList(quickSymbolsText)
@@ -156,6 +162,19 @@ fun WriterScreen(
     var speedStart by remember { mutableStateOf(System.currentTimeMillis()) }
 
     val editorText = fieldState.text.toString()
+    val highlightGroups = remember(highlightConfig, dialogueHighlight, dialogueColorHex) {
+        buildList<HighlightGroup> {
+            if (dialogueHighlight) add(HighlightConfig.dialogueGroup(dialogueColorHex))
+            if (highlightConfig.enabled) addAll(highlightConfig.groups)
+        }
+    }
+    val highlightRanges = remember(editorText, highlightGroups) {
+        if (editorText.isEmpty() || highlightGroups.isEmpty()) {
+            emptyList<HighlightRange>()
+        } else {
+            HighlightMatcher.findRanges(editorText, highlightGroups)
+        }
+    }
     val matches = remember(editorText, findQuery, caseSensitive) {
         findMatches(editorText, findQuery, caseSensitive)
     }
@@ -345,6 +364,13 @@ fun WriterScreen(
                                     }
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text("自定义高亮") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    showHighlightSheet = true
+                                },
+                            )
                         }
                     }
                 },
@@ -440,6 +466,7 @@ fun WriterScreen(
                     fontSizeSp = fontSizeSp,
                     lineHeightScale = lineHeightScale,
                     layout = layout,
+                    highlightRanges = highlightRanges,
                 )
             }
 
@@ -529,6 +556,25 @@ fun WriterScreen(
                 layout = LayoutOptions.load(settings)
             },
             onDismiss = { showLayoutFormat = false },
+        )
+    }
+
+    if (showHighlightSheet) {
+        HighlightFormatSheet(
+            config = highlightConfig,
+            dialogueEnabled = dialogueHighlight,
+            dialogueColorHex = dialogueColorHex,
+            onConfigChange = { next ->
+                highlightConfig = next
+                settings.highlightConfigJson = next.toJsonString()
+            },
+            onDialogueChange = { enabled, colorHex ->
+                dialogueHighlight = enabled
+                dialogueColorHex = colorHex
+                settings.dialogueHighlightEnabled = enabled
+                settings.dialogueHighlightColorHex = colorHex
+            },
+            onDismiss = { showHighlightSheet = false },
         )
     }
 
@@ -731,6 +777,64 @@ private fun ChapterRow(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 正文背后绘制自定义高亮色块。
+ *
+ * 复用与输入框一致的文本度量参数，逐行计算命中区间的横向范围，
+ * 滚动偏移直接相减，随正文一起滚动。
+ */
+@Composable
+private fun HighlightBackdrop(
+    text: String,
+    style: TextStyle,
+    ranges: List<HighlightRange>,
+    scrollOffset: Int,
+    textWidthPx: Int,
+    modifier: Modifier = Modifier,
+) {
+    val measurer = rememberTextMeasurer(cacheSize = 8)
+    val layout = remember(text, style, textWidthPx) {
+        measurer.measure(
+            text = AnnotatedString(text),
+            style = style,
+            constraints = Constraints(maxWidth = textWidthPx.coerceAtLeast(1)),
+        )
+    }
+    Canvas(modifier = modifier) {
+        val lastIndex = (text.length - 1).coerceAtLeast(0)
+        val shift = scrollOffset.toFloat()
+        val radius = CornerRadius(3.dp.toPx())
+        ranges.forEach { range ->
+            val color = parseHighlightColor(range.colorHex).copy(alpha = 0.34f)
+            if (range.end <= range.start) return@forEach
+            val firstLine = layout.getLineForOffset(range.start.coerceIn(0, lastIndex))
+            val lastLine = layout.getLineForOffset((range.end - 1).coerceIn(0, lastIndex))
+            var line = firstLine
+            while (line <= lastLine) {
+                val lineStart = layout.getLineStart(line)
+                val lineEnd = layout.getLineEnd(line)
+                val segStart = maxOf(range.start, lineStart)
+                val segEnd = minOf(range.end, lineEnd)
+                if (segEnd > segStart) {
+                    val left = layout.getHorizontalPosition(segStart, usePrimaryDirection = true)
+                    val right = layout.getHorizontalPosition(segEnd, usePrimaryDirection = false)
+                    val top = layout.getLineTop(line) - shift
+                    val bottom = layout.getLineBottom(line) - shift
+                    if (bottom > 0f && top < size.height && right > left) {
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(left, top),
+                            size = Size(right - left, bottom - top),
+                            cornerRadius = radius,
+                        )
+                    }
+                }
+                line++
+            }
+        }
+    }
+}
+
 @Composable
 private fun ChapterEditor(
     fieldState: TextFieldState,
@@ -741,6 +845,7 @@ private fun ChapterEditor(
     fontSizeSp: Float,
     lineHeightScale: Float,
     layout: LayoutOptions,
+    highlightRanges: List<HighlightRange> = emptyList(),
 ) {
     val scrollState = rememberScrollState()
     var lastReported by remember { mutableStateOf(text) }
@@ -807,6 +912,27 @@ private fun ChapterEditor(
             }
 
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                if (highlightRanges.isNotEmpty() && text.isNotEmpty()) {
+                    val density = LocalDensity.current
+                    val highlightWidthPx = with(density) {
+                        (contentMaxWidth - sidePadding * 2).roundToPx()
+                    }.coerceAtLeast(1)
+                    HighlightBackdrop(
+                        text = text,
+                        style = bodyStyle,
+                        ranges = highlightRanges,
+                        scrollOffset = scrollState.value,
+                        textWidthPx = highlightWidthPx,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = sidePadding,
+                                end = sidePadding,
+                                top = contentTopPadding,
+                                bottom = bottomPadding,
+                            ),
+                    )
+                }
                 BasicTextField(
                     state = fieldState,
                     modifier = Modifier

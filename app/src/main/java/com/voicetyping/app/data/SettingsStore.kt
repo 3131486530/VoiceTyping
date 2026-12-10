@@ -179,6 +179,27 @@ class SettingsStore(context: Context) {
         }
 
     /** 快捷输入栏是否默认展开 */
+    /** 自定义高亮配置（JSON，分组结构），解析失败按空配置处理 */
+    var highlightConfigJson: String?
+        get() = prefs.getString(KEY_HIGHLIGHT_CONFIG, null)
+        set(value) {
+            prefs.edit().putString(KEY_HIGHLIGHT_CONFIG, value).apply()
+        }
+
+    /** 是否启用对话高亮（自动匹配成对引号内的对话） */
+    var dialogueHighlightEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DIALOGUE_HIGHLIGHT, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DIALOGUE_HIGHLIGHT, value).apply()
+        }
+
+    /** 对话高亮颜色（#RRGGBB） */
+    var dialogueHighlightColorHex: String
+        get() = prefs.getString(KEY_DIALOGUE_COLOR, "#2E5C8A") ?: "#2E5C8A"
+        set(value) {
+            prefs.edit().putString(KEY_DIALOGUE_COLOR, value).apply()
+        }
+
     var quickInputVisible: Boolean
         get() = prefs.getBoolean(KEY_QUICK_INPUT_VISIBLE, true)
         set(value) {
@@ -209,6 +230,9 @@ class SettingsStore(context: Context) {
         private const val KEY_FOCUS_MODE = "layout_focus_mode"
         private const val KEY_SPACE_INDENT = "paragraph_space_indent"
         private const val KEY_QUICK_INPUT_VISIBLE = "quick_input_visible"
+        private const val KEY_HIGHLIGHT_CONFIG = "custom_highlight_config"
+        private const val KEY_DIALOGUE_HIGHLIGHT = "dialogue_highlight_enabled"
+        private const val KEY_DIALOGUE_COLOR = "dialogue_highlight_color"
 
         const val MIN_FONT_SIZE = 14f
         const val MAX_FONT_SIZE = 26f
