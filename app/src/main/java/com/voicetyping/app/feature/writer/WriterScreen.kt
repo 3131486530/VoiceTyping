@@ -1,8 +1,5 @@
 package com.voicetyping.app.feature.writer
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
@@ -56,7 +53,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -66,8 +62,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,17 +82,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.voicetyping.app.data.ChapterMeta
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
-import kotlin.math.roundToInt
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.ui.text.TextRange
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,15 +107,9 @@ fun WriterScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val fontSizeSp by viewModel.fontSizeSp.collectAsStateWithLifecycle()
     val lineHeightScale by viewModel.lineHeightScale.collectAsStateWithLifecycle()
-    val history by viewModel.history.collectAsStateWithLifecycle()
-    val historyLoading by viewModel.historyLoading.collectAsStateWithLifecycle()
-    val autoBackupEnabled by viewModel.autoBackupEnabled.collectAsStateWithLifecycle()
-    val previewPath by viewModel.previewPath.collectAsStateWithLifecycle()
-    val previewContent by viewModel.previewContent.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showChapters by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
     var showLayoutFormat by remember { mutableStateOf(false) }
     var showParagraphFormat by remember { mutableStateOf(false) }
     var showFormatMenu by remember { mutableStateOf(false) }
@@ -137,9 +120,7 @@ fun WriterScreen(
     var layout by remember { mutableStateOf(LayoutOptions.load(settings)) }
 
     var showQuickSymbols by remember { mutableStateOf(false) }
-    var showQuickPhrases by remember { mutableStateOf(false) }
     var showSymbolEditor by remember { mutableStateOf(false) }
-    var showPhraseManager by remember { mutableStateOf(false) }
 
     var showHighlightSheet by remember { mutableStateOf(false) }
     var highlightConfig by remember { mutableStateOf(HighlightConfig.parse(settings.highlightConfigJson)) }
@@ -156,7 +137,6 @@ fun WriterScreen(
     val quickSymbols = remember(quickSymbolsText) {
         PunctuationSymbols.parseSymbolList(quickSymbolsText)
     }
-    var quickPhrases by remember { mutableStateOf(QuickPhrases.parse(settings.quickPhrasesJson)) }
     var punctuationAutoComplete by remember { mutableStateOf(settings.punctuationAutoComplete) }
 
     var renamingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
@@ -304,12 +284,6 @@ fun WriterScreen(
         insertAtCursor(raw)
     }
 
-    fun copyPhrase(phrase: QuickPhrase) {
-        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        manager?.setPrimaryClip(ClipData.newPlainText("快捷短语", phrase.content))
-        localMessage = "已复制：${phrase.label}"
-    }
-
     BackHandler {
         viewModel.flushNow()
         onBack()
@@ -353,15 +327,6 @@ fun WriterScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            viewModel.refreshHistory()
-                            showHistory = true
-                        },
-                        enabled = currentChapter != null,
-                    ) {
-                        Icon(Icons.Outlined.History, contentDescription = "历史版本")
-                    }
                     IconButton(onClick = { showLayoutFormat = true }) {
                         Icon(Icons.Outlined.FormatSize, contentDescription = "排版设置")
                     }
@@ -417,10 +382,6 @@ fun WriterScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
             WriterToolRow(
-                canUndo = fieldState.undoState.canUndo,
-                canRedo = fieldState.undoState.canRedo,
-                onUndo = { fieldState.undoState.undo() },
-                onRedo = { fieldState.undoState.redo() },
                 findEnabled = currentChapter != null,
                 onToggleFind = { showFind = !showFind },
                 wordCountActive = showWordCount,
@@ -527,7 +488,6 @@ fun WriterScreen(
                     symbols = quickSymbols,
                     onInsertSymbol = { insertSymbol(it) },
                     onOpenSymbols = { showQuickSymbols = true },
-                    onOpenPhrases = { showQuickPhrases = true },
                     onFormatParagraph = { applyParagraphFormat() },
                 )
             }
@@ -578,22 +538,6 @@ fun WriterScreen(
                 }
             }
         }
-    }
-
-    if (showHistory) {
-        HistorySheet(
-            chapterTitle = currentChapter?.title.orEmpty(),
-            records = history,
-            loading = historyLoading,
-            autoBackupEnabled = autoBackupEnabled,
-            previewPath = previewPath,
-            previewContent = previewContent,
-            onToggleAutoBackup = viewModel::setAutoBackupEnabled,
-            onPreview = viewModel::togglePreview,
-            onRestore = { viewModel.restoreBackup(it) },
-            onDelete = { viewModel.deleteBackup(it) },
-            onDismiss = { showHistory = false },
-        )
     }
 
     if (showLayoutFormat) {
@@ -695,34 +639,6 @@ fun WriterScreen(
                 localMessage = "符号列表已更新"
             },
             onDismiss = { showSymbolEditor = false },
-        )
-    }
-
-    if (showQuickPhrases) {
-        QuickPhraseSheet(
-            phrases = quickPhrases,
-            onPick = { phrase ->
-                showQuickPhrases = false
-                if (currentChapter == null) copyPhrase(phrase) else insertAtCursor(phrase.content)
-            },
-            onManage = {
-                showQuickPhrases = false
-                showPhraseManager = true
-            },
-            onDismiss = { showQuickPhrases = false },
-        )
-    }
-
-    if (showPhraseManager) {
-        QuickPhraseManagerDialog(
-            phrases = quickPhrases,
-            onSave = { updated ->
-                quickPhrases = updated
-                settings.quickPhrasesJson = QuickPhrases.toJson(updated)
-                showPhraseManager = false
-                localMessage = "快捷短语已保存"
-            },
-            onDismiss = { showPhraseManager = false },
         )
     }
 
@@ -1134,10 +1050,6 @@ private fun ChapterEditor(
 
 @Composable
 private fun WriterToolRow(
-    canUndo: Boolean,
-    canRedo: Boolean,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
     findEnabled: Boolean,
     onToggleFind: () -> Unit,
     wordCountActive: Boolean,
@@ -1147,12 +1059,6 @@ private fun WriterToolRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onUndo, enabled = canUndo) {
-            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "撤销")
-        }
-        IconButton(onClick = onRedo, enabled = canRedo) {
-            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "重做")
-        }
         IconButton(onClick = onToggleFind, enabled = findEnabled) {
             Icon(Icons.Filled.Search, contentDescription = "查找替换")
         }

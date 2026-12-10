@@ -104,15 +104,6 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_PUNCTUATION_AUTO_COMPLETE, value).apply()
         }
 
-    /** 快捷短语列表的 JSON 文本 */
-    var quickPhrasesJson: String?
-        get() = prefs.getString(KEY_QUICK_PHRASES, null)
-        set(value) {
-            prefs.edit().apply {
-                if (value == null) remove(KEY_QUICK_PHRASES) else putString(KEY_QUICK_PHRASES, value)
-            }.apply()
-        }
-
     /** 正文字间距，单位 sp，可为负值 */
     var letterSpacingSp: Float
         get() = prefs.getFloat(KEY_LETTER_SPACING, DEFAULT_LETTER_SPACING)
@@ -254,7 +245,6 @@ class SettingsStore(context: Context) {
         private const val KEY_FONT_SIZE = "font_size_sp"
         private const val KEY_QUICK_SYMBOLS = "quick_input_symbols"
         private const val KEY_PUNCTUATION_AUTO_COMPLETE = "punctuation_auto_complete"
-        private const val KEY_QUICK_PHRASES = "quick_phrases"
         private const val KEY_LINE_HEIGHT = "line_height_scale"
         private const val KEY_TITLE_FONT_SIZE = "chapter_title_font_size"
         private const val KEY_TITLE_LEFT_ALIGNED = "chapter_title_left_aligned"

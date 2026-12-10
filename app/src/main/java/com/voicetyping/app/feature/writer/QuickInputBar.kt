@@ -27,14 +27,13 @@ import androidx.compose.ui.unit.dp
  * 快捷输入栏。
  *
  * 常驻在正文下方：左侧横向滚动的标点按键点按即插入光标处，
- * 右侧三个入口分别打开符号面板、快捷短语面板与段落整理，替代顶栏菜单里的深层入口。
+ * 右侧两个入口分别打开符号面板与段落整理，替代顶栏菜单里的深层入口。
  */
 @Composable
 fun QuickInputBar(
     symbols: List<PunctuationSymbol>,
     onInsertSymbol: (PunctuationSymbol) -> Unit,
     onOpenSymbols: () -> Unit,
-    onOpenPhrases: () -> Unit,
     onFormatParagraph: () -> Unit,
 ) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -54,7 +53,6 @@ fun QuickInputBar(
             }
         }
         TextButton(onClick = onOpenSymbols) { Text("符号") }
-        TextButton(onClick = onOpenPhrases) { Text("短语") }
         TextButton(onClick = onFormatParagraph) { Text("整理") }
     }
 }

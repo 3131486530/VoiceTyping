@@ -7,8 +7,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.voicetyping.app.data.BackupRecord
-import com.voicetyping.app.data.BackupStore
 import com.voicetyping.app.data.BookStore
 import com.voicetyping.app.data.ChapterMeta
 import com.voicetyping.app.data.ChapterWordCountStore
@@ -30,7 +28,6 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     private val settings = SettingsStore(app)
     private val statsStore = WritingStatsStore(app)
     private val chapterWordStore = ChapterWordCountStore(app)
-    private val backupStore = BackupStore(app)
 
     private val _bookTitle = MutableStateFlow("")
     val bookTitle: StateFlow<String> = _bookTitle.asStateFlow()
@@ -53,21 +50,6 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
-    private val _history = MutableStateFlow<List<BackupRecord>>(emptyList())
-    val history: StateFlow<List<BackupRecord>> = _history.asStateFlow()
-
-    private val _historyLoading = MutableStateFlow(false)
-    val historyLoading: StateFlow<Boolean> = _historyLoading.asStateFlow()
-
-    private val _autoBackupEnabled = MutableStateFlow(backupStore.autoBackupEnabled)
-    val autoBackupEnabled: StateFlow<Boolean> = _autoBackupEnabled.asStateFlow()
-
-    private val _previewPath = MutableStateFlow<String?>(null)
-    val previewPath: StateFlow<String?> = _previewPath.asStateFlow()
-
-    private val _previewContent = MutableStateFlow<String?>(null)
-    val previewContent: StateFlow<String?> = _previewContent.asStateFlow()
-
     private val _fontSizeSp = MutableStateFlow(settings.fontSizeSp)
     val fontSizeSp: StateFlow<Float> = _fontSizeSp.asStateFlow()
 
@@ -75,7 +57,6 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     val lineHeightScale: StateFlow<Float> = _lineHeightScale.asStateFlow()
 
     private var saveJob: Job? = null
-    private var backupJob: Job? = null
     private var lastSavedText: String = ""
 
     /** 待落盘的键盘输入字数与码字时长，保存成功时一并写入统计 */
@@ -85,14 +66,6 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
 
     init {
         load()
-        startBackupLoop()
-        viewModelScope.launch {
-            try {
-                backupStore.cleanupExpired()
-            } catch (ignored: Exception) {
-                // 清理失败不影响写作，下次启动再试
-            }
-        }
     }
 
     fun load() {
@@ -115,9 +88,8 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
         viewModelScope.launch {
             val previousChapterId = _currentChapterId.value
             if (previousChapterId != null && previousChapterId != chapterId) {
-                // 切章前把旧章节的最终内容落盘，并留一份历史版本
+                // 切章前把旧章节的最终内容落盘
                 savePending()
-                backupIfChanged(previousChapterId, _text.value)
             }
             val content = runCatching { store.readContent(bookId, chapterId) }.getOrDefault("")
             lastSavedText = content
@@ -285,119 +257,6 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
 
     fun consumeMessage() {
         _message.value = null
-    }
-
-    // ---- 历史版本 ----
-
-    /** 刷新当前章节的历史版本列表 */
-    fun refreshHistory() {
-        val chapterId = _currentChapterId.value ?: return
-        viewModelScope.launch {
-            _historyLoading.value = true
-            _history.value = runCatching { backupStore.list(bookId, chapterId) }.getOrDefault(emptyList())
-            _historyLoading.value = false
-        }
-    }
-
-    /**
-     * 用某份备份替换当前章节正文。
-     *
-     * 恢复前的正文会先存一份备份，避免恢复本身成为不可逆操作；
-     * 恢复不计入码字统计，否则回滚会把当日字数带成负数。
-     */
-    fun restoreBackup(record: BackupRecord) {
-        val chapterId = _currentChapterId.value ?: return
-        viewModelScope.launch {
-            val content = backupStore.read(record.filePath)
-            if (content == null) {
-                _message.value = "备份文件已丢失或无法读取，无法恢复"
-                refreshHistory()
-                return@launch
-            }
-            saveJob?.cancel()
-            saveJob = null
-            if (_text.value.isNotBlank() && _text.value != content) {
-                try {
-                    backupStore.save(bookId, chapterId, _text.value)
-                } catch (ignored: Exception) {
-                    // 备份失败不影响正文保存
-                }
-            }
-            _text.value = content
-            _saveState.value = SaveState.EDITING
-            persist(content, countStats = false)
-            if (_saveState.value == SaveState.FAILED) {
-                _message.value = "恢复历史版本失败：保存失败，请检查存储空间"
-            }
-            _previewPath.value = null
-            _previewContent.value = null
-            _history.value = runCatching { backupStore.list(bookId, chapterId) }.getOrDefault(emptyList())
-        }
-    }
-
-    /** 展开或收起某份备份的正文预览，同一份再点一次即收起 */
-    fun togglePreview(record: BackupRecord) {
-        if (_previewPath.value == record.filePath) {
-            _previewPath.value = null
-            _previewContent.value = null
-            return
-        }
-        _previewPath.value = record.filePath
-        _previewContent.value = null
-        viewModelScope.launch {
-            val content = backupStore.read(record.filePath)
-            if (_previewPath.value == record.filePath) {
-                _previewContent.value = content
-            }
-        }
-    }
-
-    fun deleteBackup(record: BackupRecord) {
-        val chapterId = _currentChapterId.value ?: return
-        viewModelScope.launch {
-            val removed = backupStore.delete(record.filePath)
-            if (!removed) {
-                _message.value = "删除备份失败，文件可能已被占用或已不存在"
-            }
-            _history.value = runCatching { backupStore.list(bookId, chapterId) }.getOrDefault(emptyList())
-        }
-    }
-
-    fun setAutoBackupEnabled(enabled: Boolean) {
-        backupStore.autoBackupEnabled = enabled
-        _autoBackupEnabled.value = enabled
-        if (!enabled) return
-        val chapterId = _currentChapterId.value ?: return
-        viewModelScope.launch { backupIfChanged(chapterId, _text.value) }
-    }
-
-    private fun startBackupLoop() {
-        backupJob?.cancel()
-        backupJob = viewModelScope.launch {
-            while (true) {
-                delay(backupStore.backupIntervalMinutes * 60_000L)
-                if (!backupStore.autoBackupEnabled) continue
-                val chapterId = _currentChapterId.value ?: continue
-                // 正文还在保存中就先跳过这一轮，避免备份到半截内容
-                if (_saveState.value != SaveState.SAVED) continue
-                backupIfChanged(chapterId, _text.value)
-            }
-        }
-    }
-
-    private suspend fun backupIfChanged(chapterId: String, content: String) {
-        if (content.isBlank()) return
-        if (!backupStore.autoBackupEnabled) return
-        try {
-            backupStore.save(bookId, chapterId, content)
-        } catch (ignored: Exception) {
-            // 备份失败不影响正文保存
-        }
-    }
-
-    override fun onCleared() {
-        backupJob?.cancel()
-        super.onCleared()
     }
 
     fun currentWordCount(): Int = countWords(_text.value)
