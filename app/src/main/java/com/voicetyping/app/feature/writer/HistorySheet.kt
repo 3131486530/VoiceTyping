@@ -1,6 +1,7 @@
 package com.voicetyping.app.feature.writer
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,7 +55,10 @@ fun HistorySheet(
     records: List<BackupRecord>,
     loading: Boolean,
     autoBackupEnabled: Boolean,
+    previewPath: String?,
+    previewContent: String?,
     onToggleAutoBackup: (Boolean) -> Unit,
+    onPreview: (BackupRecord) -> Unit,
     onRestore: (BackupRecord) -> Unit,
     onDelete: (BackupRecord) -> Unit,
     onDismiss: () -> Unit,
@@ -162,6 +166,9 @@ fun HistorySheet(
                     items(records, key = { it.filePath }) { record ->
                         HistoryRow(
                             record = record,
+                            expanded = record.filePath == previewPath,
+                            previewContent = previewContent,
+                            onTogglePreview = { onPreview(record) },
                             onRestore = { pendingRestore = record },
                             onDelete = { pendingDelete = record },
                         )
@@ -209,17 +216,56 @@ fun HistorySheet(
 @Composable
 private fun HistoryRow(
     record: BackupRecord,
+    expanded: Boolean,
+    previewContent: String?,
+    onTogglePreview: () -> Unit,
     onRestore: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
-        Text(text = record.formattedTime, style = MaterialTheme.typography.bodyMedium)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onTogglePreview)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = record.formattedTime,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (expanded) "收起" else "预览",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = record.formattedSize,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (expanded) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = when {
+                    previewContent == null -> "正在读取..."
+                    previewContent.isBlank() -> "（空内容）"
+                    else -> previewContent
+                },
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 14,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(4.dp),
+                    )
+                    .padding(8.dp),
+            )
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),

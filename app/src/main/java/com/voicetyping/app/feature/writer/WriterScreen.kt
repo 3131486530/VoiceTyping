@@ -120,6 +120,8 @@ fun WriterScreen(
     val history by viewModel.history.collectAsStateWithLifecycle()
     val historyLoading by viewModel.historyLoading.collectAsStateWithLifecycle()
     val autoBackupEnabled by viewModel.autoBackupEnabled.collectAsStateWithLifecycle()
+    val previewPath by viewModel.previewPath.collectAsStateWithLifecycle()
+    val previewContent by viewModel.previewContent.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showChapters by remember { mutableStateOf(false) }
@@ -575,7 +577,10 @@ fun WriterScreen(
             records = history,
             loading = historyLoading,
             autoBackupEnabled = autoBackupEnabled,
+            previewPath = previewPath,
+            previewContent = previewContent,
             onToggleAutoBackup = viewModel::setAutoBackupEnabled,
+            onPreview = viewModel::togglePreview,
             onRestore = { viewModel.restoreBackup(it) },
             onDelete = { viewModel.deleteBackup(it) },
             onDismiss = { showHistory = false },

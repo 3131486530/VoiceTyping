@@ -62,6 +62,12 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     private val _autoBackupEnabled = MutableStateFlow(backupStore.autoBackupEnabled)
     val autoBackupEnabled: StateFlow<Boolean> = _autoBackupEnabled.asStateFlow()
 
+    private val _previewPath = MutableStateFlow<String?>(null)
+    val previewPath: StateFlow<String?> = _previewPath.asStateFlow()
+
+    private val _previewContent = MutableStateFlow<String?>(null)
+    val previewContent: StateFlow<String?> = _previewContent.asStateFlow()
+
     private val _fontSizeSp = MutableStateFlow(settings.fontSizeSp)
     val fontSizeSp: StateFlow<Float> = _fontSizeSp.asStateFlow()
 
@@ -310,7 +316,29 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
             _text.value = content
             _saveState.value = SaveState.EDITING
             persist(content, countStats = false)
+            if (_saveState.value == SaveState.FAILED) {
+                _message.value = "恢复历史版本失败：保存失败，请检查存储空间"
+            }
+            _previewPath.value = null
+            _previewContent.value = null
             _history.value = runCatching { backupStore.list(bookId, chapterId) }.getOrDefault(emptyList())
+        }
+    }
+
+    /** 展开或收起某份备份的正文预览，同一份再点一次即收起 */
+    fun togglePreview(record: BackupRecord) {
+        if (_previewPath.value == record.filePath) {
+            _previewPath.value = null
+            _previewContent.value = null
+            return
+        }
+        _previewPath.value = record.filePath
+        _previewContent.value = null
+        viewModelScope.launch {
+            val content = backupStore.read(record.filePath)
+            if (_previewPath.value == record.filePath) {
+                _previewContent.value = content
+            }
         }
     }
 
