@@ -32,7 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.SubdirectoryArrowRight
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -186,7 +186,7 @@ fun OutlineScreen(bookId: String, onBack: () -> Unit) {
                     actionRow = null
                     focusTarget = viewModel.addSibling(row.node.id)
                 }
-                NodeActionItem("新建子级节点", Icons.AutoMirrored.Filled.SubdirectoryArrowRight) {
+                NodeActionItem("新建子级节点", Icons.Filled.AccountTree) {
                     actionRow = null
                     focusTarget = viewModel.addChild(row.node.id)
                 }
