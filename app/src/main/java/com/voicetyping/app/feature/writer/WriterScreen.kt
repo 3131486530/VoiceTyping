@@ -773,9 +773,11 @@ private fun ChapterEditor(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val sidePadding = maxWidth * (layout.horizontalMarginPercent / 100f)
-        val topPadding = maxHeight * (layout.topMarginPercent / 100f)
-        val bottomPadding = maxHeight * (layout.bottomMarginPercent / 100f)
+        val contentMaxWidth = maxWidth
+        val contentMaxHeight = maxHeight
+        val sidePadding = contentMaxWidth * (layout.horizontalMarginPercent / 100f)
+        val topPadding = contentMaxHeight * (layout.topMarginPercent / 100f)
+        val bottomPadding = contentMaxHeight * (layout.bottomMarginPercent / 100f)
         val contentTopPadding = if (layout.showChapterTitle) 4.dp else topPadding
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -864,7 +866,7 @@ private fun ChapterEditor(
                     val measurer = rememberTextMeasurer()
                     val density = LocalDensity.current
                     val textWidthPx = with(density) {
-                        (maxWidth - sidePadding * 2).roundToPx()
+                        (contentMaxWidth - sidePadding * 2).roundToPx()
                     }.coerceAtLeast(1)
                     val cursor = fieldState.selection.start.coerceIn(0, text.length)
                     val lineBreakBefore = if (cursor == 0) -1 else text.lastIndexOf('\n', cursor - 1)
