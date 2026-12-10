@@ -210,10 +210,10 @@ class BackupStore(context: Context) {
         const val KEY_BACKUP_INTERVAL_MINUTES = "backup_interval_minutes"
         const val KEY_HISTORY_RETENTION_DAYS = "history_retention_days"
         const val DEFAULT_AUTO_BACKUP_ENABLED = true
-        const val DEFAULT_BACKUP_INTERVAL_MINUTES = 5
+        const val DEFAULT_BACKUP_INTERVAL_MINUTES = 10
         const val MIN_BACKUP_INTERVAL_MINUTES = 1
         const val MAX_BACKUP_INTERVAL_MINUTES = 120
-        const val DEFAULT_HISTORY_RETENTION_DAYS = 0
+        const val DEFAULT_HISTORY_RETENTION_DAYS = 30
         const val MAX_HISTORY_RETENTION_DAYS = 3650
     }
 }
