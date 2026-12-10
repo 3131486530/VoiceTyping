@@ -7,11 +7,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.voicetyping.app.feature.bookshelf.BookshelfScreen
+import com.voicetyping.app.feature.stats.StatsScreen
 import com.voicetyping.app.feature.trash.TrashScreen
 import com.voicetyping.app.feature.writer.WriterScreen
 
 private const val ROUTE_BOOKSHELF = "bookshelf"
 private const val ROUTE_TRASH = "trash"
+private const val ROUTE_STATS = "stats"
 private const val ARG_BOOK_ID = "bookId"
 private const val ROUTE_WRITER = "writer/{$ARG_BOOK_ID}"
 
@@ -25,7 +27,11 @@ fun VoiceTypingApp() {
             BookshelfScreen(
                 onOpenBook = { bookId -> navController.navigate(writerRoute(bookId)) },
                 onOpenTrash = { navController.navigate(ROUTE_TRASH) },
+                onOpenStats = { navController.navigate(ROUTE_STATS) },
             )
+        }
+        composable(ROUTE_STATS) {
+            StatsScreen(onBack = { navController.popBackStack() })
         }
         composable(ROUTE_TRASH) {
             TrashScreen(onBack = { navController.popBackStack() })

@@ -1,6 +1,7 @@
 package com.voicetyping.app.feature.writer
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -8,6 +9,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.voicetyping.app.data.BookStore
 import com.voicetyping.app.data.ChapterMeta
+import com.voicetyping.app.data.ChapterWordCountStore
+import com.voicetyping.app.data.WritingStatsStore
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
 import kotlinx.coroutines.Job
@@ -23,6 +26,8 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
 
     private val store = BookStore(app)
     private val settings = SettingsStore(app)
+    private val statsStore = WritingStatsStore(app)
+    private val chapterWordStore = ChapterWordCountStore(app)
 
     private val _bookTitle = MutableStateFlow("")
     val bookTitle: StateFlow<String> = _bookTitle.asStateFlow()
@@ -53,6 +58,11 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
 
     private var saveJob: Job? = null
     private var lastSavedText: String = ""
+
+    /** 待落盘的键盘输入字数与码字时长，保存成功时一并写入统计 */
+    private var pendingTypedChars = 0
+    private var pendingDurationMillis = 0L
+    private var lastInputAt = 0L
 
     init {
         load()
@@ -86,7 +96,9 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     }
 
     fun onTextChange(value: String) {
+        val previous = _text.value
         _text.value = value
+        trackTyping(previous, value)
         if (value == lastSavedText) {
             _saveState.value = SaveState.SAVED
             return
@@ -96,6 +108,39 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
         saveJob = viewModelScope.launch {
             delay(AUTO_SAVE_DELAY_MS)
             persist(value)
+        }
+    }
+
+    /**
+     * 记录输入节奏：长度增加 1..64 视为键盘输入（更长的插入按粘贴处理），
+     * 两次输入间隔不超过空闲判定时间才计入码字时长。
+     */
+    private fun trackTyping(previous: String, current: String) {
+        val now = SystemClock.elapsedRealtime()
+        val inserted = current.length - previous.length
+        if (inserted in 1..64) pendingTypedChars += inserted
+        if (lastInputAt > 0L) {
+            val gap = now - lastInputAt
+            val limit = settings.statsIdleThresholdSeconds * 1000L
+            if (gap in 1..limit) pendingDurationMillis += gap
+        }
+        lastInputAt = now
+    }
+
+    /** 把本次保存产生的字数增量与时长写入统计与今日章节字数。 */
+    private fun recordStats(value: String) {
+        val chapterId = _currentChapterId.value ?: return
+        val totalDelta = countWords(value) - countWords(lastSavedText)
+        val typed = pendingTypedChars
+        val seconds = (pendingDurationMillis / 1000L).toInt()
+        pendingTypedChars = 0
+        pendingDurationMillis -= seconds * 1000L
+        if (totalDelta == 0 && typed == 0 && seconds == 0) return
+        runCatching {
+            statsStore.recordWordsAdded(bookId, totalDelta, typed)
+            statsStore.addDuration(bookId, seconds)
+            val title = _chapters.value.firstOrNull { it.id == chapterId }?.title.orEmpty()
+            chapterWordStore.record(chapterId, title, totalDelta)
         }
     }
 
@@ -116,6 +161,7 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
             _message.value = "保存失败，请检查存储空间"
             return
         }
+        recordStats(value)
         lastSavedText = value
         _chapters.value = chapters.filter { it.deletedAt == null }.sortedBy { it.order }
         _saveState.value = SaveState.SAVED

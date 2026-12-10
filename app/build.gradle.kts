@@ -16,8 +16,8 @@ android {
         applicationId = "com.voicetyping.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.3.6"
+        versionCode = 10
+        versionName = "0.4.0"
     }
 
     buildTypes {

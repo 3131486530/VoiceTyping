@@ -222,7 +222,35 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_QUICK_INPUT_VISIBLE, value).apply()
         }
 
+    // ---- 码字统计 ----
+
+    /** 统计是否包含粘贴字数；关闭时只统计键盘输入 */
+    var statsIncludePasteWords: Boolean
+        get() = prefs.getBoolean(KEY_STATS_INCLUDE_PASTE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_STATS_INCLUDE_PASTE, value).apply()
+        }
+
+    /** 是否展示「今日章节字数」区块 */
+    var statsChapterWordCountEnabled: Boolean
+        get() = prefs.getBoolean(KEY_STATS_CHAPTER_WORDS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_STATS_CHAPTER_WORDS, value).apply()
+        }
+
+    /** 空闲判定时间（秒）：两次输入间隔超过该值不再计入码字时长 */
+    var statsIdleThresholdSeconds: Int
+        get() = prefs.getInt(KEY_STATS_IDLE_THRESHOLD, DEFAULT_IDLE_THRESHOLD_SECONDS)
+        set(value) {
+            prefs.edit()
+                .putInt(KEY_STATS_IDLE_THRESHOLD, value.coerceIn(MIN_IDLE_THRESHOLD_SECONDS, MAX_IDLE_THRESHOLD_SECONDS))
+                .apply()
+        }
+
     companion object {
+        private const val KEY_STATS_INCLUDE_PASTE = "stats_include_paste_words"
+        private const val KEY_STATS_CHAPTER_WORDS = "stats_chapter_word_count_enabled"
+        private const val KEY_STATS_IDLE_THRESHOLD = "stats_idle_threshold_seconds"
         private const val KEY_FONT_SIZE = "font_size_sp"
         private const val KEY_QUICK_SYMBOLS = "quick_input_symbols"
         private const val KEY_PUNCTUATION_AUTO_COMPLETE = "punctuation_auto_complete"
@@ -274,5 +302,9 @@ class SettingsStore(context: Context) {
         const val DEFAULT_TITLE_COLOR = 0
 
         const val DEFAULT_BREAK_MARKS = "。！？…；"
+
+        const val MIN_IDLE_THRESHOLD_SECONDS = 1
+        const val MAX_IDLE_THRESHOLD_SECONDS = 3600
+        const val DEFAULT_IDLE_THRESHOLD_SECONDS = 30
     }
 }

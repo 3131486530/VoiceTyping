@@ -30,6 +30,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -59,6 +60,7 @@ import com.voicetyping.app.ui.formatWordCount
 fun BookshelfScreen(
     onOpenBook: (String) -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenStats: () -> Unit,
     viewModel: BookshelfViewModel = viewModel(),
 ) {
     val books by viewModel.books.collectAsStateWithLifecycle()
@@ -95,6 +97,9 @@ fun BookshelfScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(end = 8.dp),
                         )
+                    }
+                    IconButton(onClick = onOpenStats) {
+                        Icon(Icons.Outlined.Insights, contentDescription = "码字统计")
                     }
                     IconButton(onClick = onOpenTrash) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = "回收站")
