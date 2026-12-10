@@ -75,7 +75,6 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.edit
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Search
@@ -141,6 +140,8 @@ fun WriterScreen(
         fieldState.edit { selection = TextRange(range.first, range.last + 1) }
     }
 
+    val currentChapter = chapters.firstOrNull { it.id == currentChapterId }
+
     val wordCountNow = countWords(editorText)
     val bookWordCount = chapters.sumOf { it.wordCount } -
         (currentChapter?.wordCount ?: 0) + wordCountNow
@@ -149,11 +150,9 @@ fun WriterScreen(
         if (elapsed < MIN_SPEED_WINDOW_SECONDS) {
             0
         } else {
-            ((wordCountNow - speedBase).coerceAtLeast(0) * 60 / elapsed)
+            ((wordCountNow - speedBase).coerceAtLeast(0) * 60 / elapsed).toInt()
         }
     }
-
-    val currentChapter = chapters.firstOrNull { it.id == currentChapterId }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
