@@ -79,15 +79,22 @@ class SpeechInputController internal constructor(
         mainHandler.removeCallbacksAndMessages(null)
         status = SpeechStatus.IDLE
         partialText = ""
-        runCatching { recognizer?.stopListening() }
-        runCatching { recognizer?.cancel() }
+        try {
+            recognizer?.cancel()
+        } catch (_: Exception) {
+            // 识别器可能已失效，忽略
+        }
     }
 
     fun release() {
         listening = false
         restartScheduled = false
         mainHandler.removeCallbacksAndMessages(null)
-        runCatching { recognizer?.destroy() }
+        try {
+            recognizer?.destroy()
+        } catch (_: Exception) {
+            // 识别器可能已失效，忽略
+        }
         recognizer = null
         status = SpeechStatus.IDLE
         partialText = ""
