@@ -229,8 +229,8 @@ object HighlightMatcher {
     private const val MAX_MATCHES_PER_PATTERN = 400
 
     fun isValidRegex(pattern: String): Boolean = try {
-        Regex(pattern, RegexOption.MULTILINE)
-        true
+        // 编译一次即校验语法，返回其 pattern 以满足"使用返回值"的编译约束
+        Regex(pattern, RegexOption.MULTILINE).pattern.isNotEmpty()
     } catch (_: Throwable) {
         false
     }
