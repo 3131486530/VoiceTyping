@@ -51,12 +51,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,6 +105,17 @@ fun WriterScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showChapters by remember { mutableStateOf(false) }
     var showTypography by remember { mutableStateOf(false) }
+    var showTitleFormat by remember { mutableStateOf(false) }
+    var showParagraphFormat by remember { mutableStateOf(false) }
+    var showFormatMenu by remember { mutableStateOf(false) }
+    var localMessage by remember { mutableStateOf<String?>(null) }
+
+    val context = LocalContext.current
+    val settings = remember { SettingsStore(context) }
+    var titleFontSize by remember { mutableFloatStateOf(settings.chapterTitleFontSize) }
+    var titleLeftAligned by remember { mutableStateOf(settings.chapterTitleLeftAligned) }
+    var titleColor by remember { mutableIntStateOf(settings.chapterTitleColor) }
+
     var renamingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
     var renameTitle by remember { mutableStateOf("") }
     var deletingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
@@ -178,6 +194,38 @@ fun WriterScreen(
         viewModel.consumeMessage()
     }
 
+    LaunchedEffect(localMessage) {
+        val value = localMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(value)
+        localMessage = null
+    }
+
+    fun applyParagraphFormat() {
+        if (currentChapter == null) {
+            localMessage = "当前标签页没有正文，无法整理"
+            return
+        }
+        val current = fieldState.text.toString()
+        if (current.isEmpty()) {
+            localMessage = "当前正文为空，无需整理"
+            return
+        }
+        val output = ParagraphFormatter.format(
+            text = current,
+            options = ParagraphFormatOptions.fromSettings(settings),
+            cursorOffset = fieldState.selection.end,
+        )
+        if (output.text == current) {
+            localMessage = "当前正文已符合整理规则，无需改动"
+            return
+        }
+        fieldState.edit {
+            replace(0, length, output.text)
+            selection = TextRange(output.cursorOffset.coerceIn(0, output.text.length))
+        }
+        localMessage = "已按规则整理段落"
+    }
+
     BackHandler {
         viewModel.flushNow()
         onBack()
@@ -188,17 +236,27 @@ fun WriterScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = currentChapter?.title ?: bookTitle.ifBlank { "作品" },
                             style = MaterialTheme.typography.titleMedium,
+                            fontSize = titleFontSize.sp,
+                            color = if (titleColor == 0) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                Color(titleColor)
+                            },
+                            textAlign = if (titleLeftAligned) TextAlign.Start else TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
                             text = "${saveLabel(saveState)} · ${countWords(text)} 字",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = if (titleLeftAligned) TextAlign.Start else TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 },
@@ -216,6 +274,34 @@ fun WriterScreen(
                     }
                     IconButton(onClick = { showChapters = true }) {
                         Icon(Icons.AutoMirrored.Filled.List, contentDescription = "章节列表")
+                    }
+                    Box {
+                        IconButton(onClick = { showFormatMenu = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "更多格式")
+                        }
+                        DropdownMenu(
+                            expanded = showFormatMenu,
+                            onDismissRequest = { showFormatMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("章节标题格式") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    showTitleFormat = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("段落整理") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    if (currentChapter == null) {
+                                        localMessage = "当前标签页没有正文，无法整理"
+                                    } else {
+                                        showParagraphFormat = true
+                                    }
+                                },
+                            )
+                        }
                     }
                 },
             )
@@ -379,6 +465,44 @@ fun WriterScreen(
             onFontSizeChange = viewModel::setFontSize,
             onLineHeightChange = viewModel::setLineHeight,
             onDismiss = { showTypography = false },
+        )
+    }
+
+    if (showTitleFormat) {
+        ChapterTitleFormatSheet(
+            fontSizeSp = titleFontSize,
+            leftAligned = titleLeftAligned,
+            colorArgb = titleColor,
+            onFontSizeChange = { value ->
+                settings.chapterTitleFontSize = value
+                titleFontSize = settings.chapterTitleFontSize
+            },
+            onAlignChange = { value ->
+                settings.chapterTitleLeftAligned = value
+                titleLeftAligned = value
+            },
+            onColorChange = { value ->
+                settings.chapterTitleColor = value
+                titleColor = value
+            },
+            onReset = {
+                settings.resetChapterTitleFormat()
+                titleFontSize = settings.chapterTitleFontSize
+                titleLeftAligned = settings.chapterTitleLeftAligned
+                titleColor = settings.chapterTitleColor
+            },
+            onDismiss = { showTitleFormat = false },
+        )
+    }
+
+    if (showParagraphFormat) {
+        ParagraphFormatSheet(
+            store = settings,
+            onApply = {
+                applyParagraphFormat()
+                showParagraphFormat = false
+            },
+            onDismiss = { showParagraphFormat = false },
         )
     }
 
