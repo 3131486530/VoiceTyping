@@ -65,8 +65,8 @@ class TrashViewModel(app: Application) : AndroidViewModel(app) {
 
     fun purgeAll() {
         viewModelScope.launch {
-            runCatching { store.purgeAllTrash() }
-            _message.value = "回收站已清空"
+            val cleared = runCatching { store.purgeAllTrash() }.isSuccess
+            _message.value = if (cleared) "回收站已清空" else "清空失败"
             refresh()
         }
     }

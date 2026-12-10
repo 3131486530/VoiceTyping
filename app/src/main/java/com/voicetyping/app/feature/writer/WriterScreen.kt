@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -70,6 +69,10 @@ import com.voicetyping.app.data.ChapterMeta
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
 import kotlin.math.roundToInt
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.rememberSliderState
+import androidx.compose.runtime.snapshotFlow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -394,11 +397,19 @@ private fun TypographySheet(
                 Text("字号", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 Text("${fontSizeSp.roundToInt()} sp", style = MaterialTheme.typography.labelLarge)
             }
-            Slider(
+            val fontSizeSliderState = rememberSliderState(
                 value = fontSizeSp,
-                onValueChange = onFontSizeChange,
-                valueRange = SettingsStore.MIN_FONT_SIZE..SettingsStore.MAX_FONT_SIZE,
                 steps = 11,
+                trackRange = SettingsStore.MIN_FONT_SIZE..SettingsStore.MAX_FONT_SIZE,
+            )
+            LaunchedEffect(fontSizeSp) {
+                if (fontSizeSliderState.value != fontSizeSp) {
+                    fontSizeSliderState.value = fontSizeSp
+                }
+            }
+            Slider(
+                state = fontSizeSliderState,
+                onValueChange = onFontSizeChange,
             )
 
             Spacer(Modifier.height(8.dp))
@@ -406,11 +417,19 @@ private fun TypographySheet(
                 Text("行距", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 Text(String.format("%.1f 倍", lineHeightScale), style = MaterialTheme.typography.labelLarge)
             }
-            Slider(
+            val lineHeightSliderState = rememberSliderState(
                 value = lineHeightScale,
-                onValueChange = onLineHeightChange,
-                valueRange = SettingsStore.MIN_LINE_HEIGHT..SettingsStore.MAX_LINE_HEIGHT,
                 steps = 9,
+                trackRange = SettingsStore.MIN_LINE_HEIGHT..SettingsStore.MAX_LINE_HEIGHT,
+            )
+            LaunchedEffect(lineHeightScale) {
+                if (lineHeightSliderState.value != lineHeightScale) {
+                    lineHeightSliderState.value = lineHeightScale
+                }
+            }
+            Slider(
+                state = lineHeightSliderState,
+                onValueChange = onLineHeightChange,
             )
 
             Spacer(Modifier.height(12.dp))
@@ -446,12 +465,28 @@ private fun ChapterEditor(
     lineHeightScale: Float,
 ) {
     val scrollState = rememberScrollState()
+    val fieldState = rememberTextFieldState(text)
+    var lastReported by remember { mutableStateOf(text) }
+
+    LaunchedEffect(text) {
+        if (fieldState.text.toString() != text) {
+            lastReported = text
+            fieldState.setTextAndPlaceCursorAtEnd(text)
+        }
+    }
+    LaunchedEffect(fieldState) {
+        snapshotFlow { fieldState.text.toString() }.collect { value ->
+            if (value != lastReported) {
+                lastReported = value
+                onTextChange(value)
+            }
+        }
+    }
+
     BasicTextField(
-        value = text,
-        onValueChange = onTextChange,
+        state = fieldState,
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp, vertical = 16.dp),
         textStyle = MaterialTheme.typography.bodyLarge.copy(
             color = MaterialTheme.colorScheme.onBackground,
@@ -459,8 +494,9 @@ private fun ChapterEditor(
             lineHeight = (fontSizeSp * lineHeightScale).sp,
         ),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        decorationBox = { innerTextField ->
-            if (text.isEmpty()) {
+        scrollState = scrollState,
+        decorator = TextFieldDecorator { innerTextField ->
+            if (fieldState.text.isEmpty()) {
                 Text(
                     text = placeholder,
                     style = MaterialTheme.typography.bodyLarge.copy(
