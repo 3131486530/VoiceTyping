@@ -3,7 +3,6 @@ package com.voicetyping.app.feature.richtext
 import androidx.compose.foundation.text.input.ExpandPolicy
 import androidx.compose.foundation.text.input.paragraphStyle
 import androidx.compose.foundation.text.input.spanStyle
-import androidx.compose.foundation.text.input.textRange
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle

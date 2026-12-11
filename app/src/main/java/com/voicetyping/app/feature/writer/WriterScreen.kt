@@ -113,6 +113,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextLayoutResult
 import java.util.concurrent.atomic.AtomicReference
 
 /** 正文超过这个长度就不再跑高亮正则，避免超大章节拖慢输入。 */
