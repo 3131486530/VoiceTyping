@@ -16,14 +16,27 @@ android {
         applicationId = "com.voicetyping.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.4.0"
+        versionCode = 11
+        versionName = "0.4.1"
     }
 
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("../keystore/voicetyping.p12")
+            storePassword = "voicetyping"
+            keyAlias = "voicetyping"
+            keyPassword = "voicetyping"
+            storeType = "PKCS12"
+        }
+    }
     buildTypes {
-        release {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
+        getByName("release") {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("fixed")
         }
     }
 

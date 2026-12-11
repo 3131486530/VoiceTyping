@@ -143,7 +143,9 @@ fun AboutScreen(
                         HorizontalDivider()
                         UpdateAvailableBlock(
                             info = result.latest,
-                            onDownload = { openUrl(context, result.latest.downloadUrl.ifBlank { result.latest.pageUrl }) },
+                            downloading = state.downloading,
+                            progress = state.progress,
+                            onDownload = { viewModel.downloadAndInstall() },
                             onIgnore = viewModel::ignoreLatest,
                         )
                     }
@@ -204,7 +206,7 @@ fun AboutScreen(
 
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "更新检查只读取公开的版本信息；安装包需在浏览器中下载后手动安装，应用不会静默下载或自动覆盖安装。",
+                text = "发现新版本后可在应用内直接下载并安装，签名固定，覆盖安装即可升级，不需要先卸载旧版本。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -216,6 +218,8 @@ fun AboutScreen(
 @Composable
 private fun UpdateAvailableBlock(
     info: UpdateInfo,
+    downloading: Boolean,
+    progress: Float,
     onDownload: () -> Unit,
     onIgnore: () -> Unit,
 ) {
@@ -249,8 +253,18 @@ private fun UpdateAvailableBlock(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
-                Text("前往下载")
+            Button(
+                onClick = onDownload,
+                enabled = !downloading,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    when {
+                        !downloading -> "下载并安装"
+                        progress >= 0f -> "下载中 ${(progress * 100).toInt()}%"
+                        else -> "下载中"
+                    },
+                )
             }
             TextButton(onClick = onIgnore) {
                 Text("忽略此版本")

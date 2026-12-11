@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.voicetyping.app.BuildConfig
+import com.voicetyping.app.data.update.ApkDownloader
+import com.voicetyping.app.data.update.ApkInstaller
 import com.voicetyping.app.data.update.UpdateCheckResult
 import com.voicetyping.app.data.update.UpdateChecker
 import com.voicetyping.app.data.update.UpdateException
@@ -22,6 +24,9 @@ data class UpdateUiState(
     val result: UpdateCheckResult? = null,
     val ignoredVersion: String = "",
     val message: String? = null,
+    val downloading: Boolean = false,
+    /** 0f..1f 为下载进度，-1f 表示服务端未给出总长度。 */
+    val progress: Float = 0f,
 ) {
     /** 远端版本比本地新且用户没有忽略过它，才值得展示更新卡片。 */
     val pendingUpdate: Boolean
@@ -37,6 +42,8 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
 
     private val checker = UpdateChecker()
     private val store = UpdateStore(app)
+    private val downloader = ApkDownloader(app)
+    private val installer = ApkInstaller(app)
 
     private val _state = MutableStateFlow(
         UpdateUiState(
@@ -82,6 +89,65 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         val latest = _state.value.result?.latest ?: return
         store.ignoredVersion = latest.version
         _state.update { it.copy(ignoredVersion = latest.version, message = "已忽略 ${latest.version} 的提示") }
+    }
+
+    /**
+     * 应用内下载并安装最新版本：
+     * 已下载完整包就直接唤起安装器；没有「安装未知应用」权限时先引导授权；否则先下载再安装。
+     */
+    fun downloadAndInstall() {
+        val latest = _state.value.result?.latest ?: return
+        if (_state.value.downloading) return
+
+        val cached = downloader.cachedApk(latest.version)
+        if (cached != null && installer.canInstall()) {
+            launchInstaller(cached)
+            return
+        }
+        if (!installer.canInstall()) {
+            _state.update {
+                it.copy(message = "请先允许「安装未知应用」，返回后再点一次下载并安装")
+            }
+            runCatching { installer.openInstallPermissionSettings() }
+                .onFailure {
+                    _state.update { state ->
+                        state.copy(message = "无法打开系统设置，请手动允许本应用安装未知应用")
+                    }
+                }
+            return
+        }
+        if (latest.downloadUrl.isBlank()) {
+            _state.update { it.copy(message = "该版本没有可下载的安装包，可到发布页面手动下载") }
+            return
+        }
+
+        _state.update { it.copy(downloading = true, progress = 0f, message = null) }
+        viewModelScope.launch {
+            try {
+                val apk = downloader.download(latest.downloadUrl, latest.version) { progress, _, _ ->
+                    _state.update { it.copy(progress = progress) }
+                }
+                _state.update { it.copy(downloading = false, progress = 1f) }
+                launchInstaller(apk)
+            } catch (error: UpdateException) {
+                _state.update {
+                    it.copy(downloading = false, progress = 0f, message = error.message ?: "下载失败，请稍后重试")
+                }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(downloading = false, progress = 0f, message = "下载失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    private fun launchInstaller(apk: java.io.File) {
+        runCatching { installer.install(apk) }
+            .onFailure {
+                _state.update { state ->
+                    state.copy(message = "安装包已保存到应用目录，可到文件管理里手动安装")
+                }
+            }
     }
 
     fun consumeMessage() {

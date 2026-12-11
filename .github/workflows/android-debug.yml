@@ -1,4 +1,4 @@
-name: Build Android debug
+name: Build Android release
 
 on:
   push:
@@ -6,8 +6,11 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: android-debug-${{ github.ref }}
+  group: android-release-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -29,14 +32,33 @@ jobs:
       - name: Grant execute permission
         run: chmod +x gradlew
 
-      - name: Assemble debug
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Read version
+        id: version
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble release
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
       - name: Rename artifact
-        run: cp app/build/outputs/apk/debug/app-debug.apk "voicetyping-android-debug.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "voicetyping-android.apk"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: voicetyping-android-debug
-          path: voicetyping-android-debug.apk
+          name: voicetyping-android
+          path: voicetyping-android.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.name }}
+          name: v${{ steps.version.outputs.name }}
+          body: |
+            v${{ steps.version.outputs.name }}（versionCode ${{ steps.version.outputs.code }}）
+            签名固定，可直接覆盖安装，无需卸载旧版本。
+          files: voicetyping-android.apk
+          make_latest: true
