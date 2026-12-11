@@ -153,7 +153,7 @@ object BoardLayout {
         }
         roots.forEach { emit(it, null) }
 
-        return BoardDocument(nodes = nodes, edges = edges)
+        return BoardDocument(id = "", nodes = nodes, edges = edges)
     }
 
     private fun measure(item: Item, fontSizeSp: Float) {
