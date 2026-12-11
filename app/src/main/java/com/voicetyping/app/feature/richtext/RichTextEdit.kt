@@ -1,6 +1,9 @@
 package com.voicetyping.app.feature.richtext
 
 import androidx.compose.foundation.text.input.ExpandPolicy
+import androidx.compose.foundation.text.input.paragraphStyle
+import androidx.compose.foundation.text.input.spanStyle
+import androidx.compose.foundation.text.input.textRange
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
@@ -125,7 +128,7 @@ fun TextFieldState.toggleSpan(
 ) {
     edit {
         if (selection.collapsed) return@edit
-        val existing = getSpanStyles(selection).filter { same(it.item) }
+        val existing = getSpanStyles(selection).filter { same(it.spanStyle) }
         if (existing.isNotEmpty()) {
             existing.forEach { removeStyle(it) }
         } else {
@@ -143,7 +146,7 @@ fun TextFieldState.scaleSelectionFontSize(baseFontSizeSp: Float, delta: Float) {
     edit {
         if (selection.collapsed) return@edit
         val current = getSpanStyles(selection)
-            .mapNotNull { it.item.fontSize?.value }
+            .mapNotNull { it.spanStyle.fontSize?.value }
             .lastOrNull()
             ?.div(baseFontSizeSp)
             ?: 1f
@@ -162,7 +165,7 @@ fun TextFieldState.tintSelection(colorArgb: Int) {
         if (selection.collapsed) return@edit
         if (colorArgb == 0) {
             getSpanStyles(selection)
-                .filter { it.item.color != Color.Unspecified }
+                .filter { it.spanStyle.color != Color.Unspecified }
                 .forEach { removeStyle(it) }
         } else {
             addStyle(
