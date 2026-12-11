@@ -138,7 +138,13 @@ fun WriterScreen(
     onOpenBoards: () -> Unit,
     onOpenReader: (chapterId: String?) -> Unit,
     onOpenHelp: () -> Unit,
-    viewModel: WriterViewModel = viewModel(factory = WriterViewModel.factory(bookId)),
+    /** 进入时要打开的章节，为空时沿用上次编辑的章节 */
+    initialChapterId: String? = null,
+    /** 进入后光标要落到的正文偏移，用于阅读页长按段落跳转过来 */
+    initialCaret: Int? = null,
+    viewModel: WriterViewModel = viewModel(
+        factory = WriterViewModel.factory(bookId, initialChapterId),
+    ),
 ) {
     val chapters by viewModel.chapters.collectAsStateWithLifecycle()
     val currentChapterId by viewModel.currentChapterId.collectAsStateWithLifecycle()
@@ -214,7 +220,7 @@ fun WriterScreen(
     var sensitiveRescanTick by remember { mutableStateOf(0) }
     var sensitiveResults by remember { mutableStateOf(emptyList<SensitiveWordResult>()) }
     var chapterSensitiveHits by remember { mutableStateOf(0) }
-    var caretTarget by remember { mutableStateOf<Int?>(null) }
+    var caretTarget by remember { mutableStateOf(initialCaret) }
 
     val editorText = fieldState.text.toString()
     val highlightGroups = remember(highlightConfig, dialogueHighlight, dialogueColorHex) {

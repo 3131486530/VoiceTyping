@@ -27,7 +27,12 @@ import kotlinx.coroutines.launch
 
 enum class SaveState { SAVED, EDITING, SAVING, FAILED }
 
-class WriterViewModel(app: Application, private val bookId: String) : AndroidViewModel(app) {
+class WriterViewModel(
+    app: Application,
+    private val bookId: String,
+    /** 指定要打开的章节，为空时打开第一章；阅读页长按编辑时按段落所属章节进入 */
+    private val initialChapterId: String? = null,
+) : AndroidViewModel(app) {
 
     private val store = BookStore(app)
     private val settings = SettingsStore(app)
@@ -90,7 +95,10 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
             val alive = index.chapters.filter { it.deletedAt == null }.sortedBy { it.order }
             _chapters.value = alive
             _loading.value = false
-            alive.firstOrNull()?.let { if (_currentChapterId.value == null) openChapter(it.id) }
+            val target = initialChapterId
+                ?.let { id -> alive.firstOrNull { it.id == id } }
+                ?: alive.firstOrNull()
+            target?.let { if (_currentChapterId.value == null) openChapter(it.id) }
         }
     }
 
@@ -347,10 +355,13 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     companion object {
         private const val AUTO_SAVE_DELAY_MS = 600L
 
-        fun factory(bookId: String): ViewModelProvider.Factory = viewModelFactory {
+        fun factory(
+            bookId: String,
+            chapterId: String? = null,
+        ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
-                WriterViewModel(app, bookId)
+                WriterViewModel(app, bookId, chapterId)
             }
         }
     }

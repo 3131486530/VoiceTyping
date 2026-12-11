@@ -5,6 +5,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +62,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -68,6 +73,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.voicetyping.app.data.SettingsStore
@@ -90,6 +97,8 @@ fun ReaderScreen(
     bookId: String,
     chapterId: String?,
     onBack: () -> Unit,
+    /** 长按段落选择编辑时回调，[offset] 为该段首字符在章节正文里的偏移 */
+    onEditParagraph: (chapterId: String, offset: Int) -> Unit = { _, _ -> },
 ) {
     val viewModel: ReaderViewModel = viewModel(
         factory = ReaderViewModel.factory(bookId, chapterId),
@@ -113,28 +122,50 @@ fun ReaderScreen(
     var autoPlayNextChapter by remember { mutableStateOf(false) }
     var currentPage by remember { mutableIntStateOf(0) }
 
-    val bodyStyle = remember(state.settings.fontSizeSp, state.settings.lineHeightScale, textColor) {
+    /** 长按命中的段落序号，非空时弹出段落操作面板 */
+    var longPressParagraph by remember { mutableStateOf<Int?>(null) }
+
+    val context = LocalContext.current
+    val appSettings = remember(context) { SettingsStore(context) }
+
+    // 字间距、标题字号与对齐都取写作页同一份偏好，阅读模式展示的排版与编辑器一致
+    val bodyStyle = remember(
+        state.settings.fontSizeSp,
+        state.settings.lineHeightScale,
+        appSettings.letterSpacingSp,
+        textColor,
+    ) {
         TextStyle(
             color = textColor,
             fontSize = state.settings.fontSizeSp.sp,
             lineHeight = (state.settings.fontSizeSp * state.settings.lineHeightScale).sp,
+            letterSpacing = appSettings.letterSpacingSp.sp,
             textAlign = TextAlign.Justify,
         )
     }
-    val titleStyle = remember(state.settings.fontSizeSp, textColor) {
+    val titleStyle = remember(
+        state.settings.fontSizeSp,
+        appSettings.chapterTitleFontSize,
+        appSettings.chapterTitleLeftAligned,
+        appSettings.chapterTitleColor,
+        textColor,
+    ) {
+        val titleFontSize = appSettings.chapterTitleFontSize
         TextStyle(
-            color = textColor,
-            fontSize = (state.settings.fontSizeSp * 1.35f).sp,
+            color = if (appSettings.chapterTitleColor == 0) {
+                textColor
+            } else {
+                Color(appSettings.chapterTitleColor)
+            },
+            fontSize = titleFontSize.sp,
             fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            lineHeight = (state.settings.fontSizeSp * 1.6f).sp,
+            textAlign = if (appSettings.chapterTitleLeftAligned) TextAlign.Start else TextAlign.Center,
+            lineHeight = (titleFontSize * 1.2f).sp,
         )
     }
     val paragraphs = remember(state.content) { state.content.split('\n') }
 
     // 阅读模式沿用写作页的高亮词库与对话高亮设置
-    val context = LocalContext.current
-    val appSettings = remember(context) { SettingsStore(context) }
     val highlightGroups = remember(appSettings) {
         ReaderHighlight.buildGroups(
             config = HighlightConfig.parse(appSettings.highlightConfigJson),
@@ -146,10 +177,34 @@ fun ReaderScreen(
         ReaderHighlight.paragraphTints(paragraphs, highlightGroups)
     }
 
+    // 句首首字放大沿用写作页排版开关，阅读模式与编辑器看到的是同一套样式
+    val leadEnabled = appSettings.sentenceLeadEnabled
+    val readerStyle = remember(
+        paragraphs,
+        state.richBody,
+        paragraphTints,
+        state.settings.fontSizeSp,
+        leadEnabled,
+    ) {
+        ReaderStyle(
+            paragraphs = paragraphs,
+            richBody = state.richBody,
+            tints = paragraphTints,
+            baseFontSizeSp = state.settings.fontSizeSp,
+            leadEnabled = leadEnabled,
+        )
+    }
+    val indentPrefix = if (state.settings.firstLineIndent) INDENT_PREFIX else ""
+
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
         viewModel.clearMessage()
+    }
+
+    // 从写作页改完段落返回时正文已变，回到前台静默重读一次，页码保持不变
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.reloadChapterContent()
     }
 
     LaunchedEffect(ttsInit) {
@@ -178,6 +233,8 @@ fun ReaderScreen(
 
                 val pages = remember(
                     state.content,
+                    state.richBody,
+                    readerStyle,
                     state.chapterTitle,
                     state.settings.showChapterTitle,
                     state.settings.firstLineIndent,
@@ -201,6 +258,7 @@ fun ReaderScreen(
                             paragraphGapPx = paragraphGapPx,
                             widthPx = widthPx,
                             heightPx = heightPx,
+                            styledParagraph = readerStyle::paragraph,
                         )
                     }
                 }
@@ -319,17 +377,104 @@ fun ReaderScreen(
                                 }
                                 page.blocks.forEach { block ->
                                     Text(
-                                        text = ReaderHighlight.styledBlockText(
-                                            paragraph = paragraphs.getOrElse(block.paragraphIndex) { "" },
+                                        text = readerStyle.blockText(
+                                            index = block.paragraphIndex,
                                             block = block,
-                                            indentPrefix = if (state.settings.firstLineIndent) INDENT_PREFIX else "",
-                                            tints = paragraphTints[block.paragraphIndex].orEmpty(),
+                                            indentPrefix = indentPrefix,
                                         ),
                                         style = bodyStyle,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .pointerInput(block.paragraphIndex) {
+                                                // 只旁听长按、不消费按下，轻触仍交给整页翻页手势
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(
+                                                        requireUnconsumed = false,
+                                                        pass = PointerEventPass.Initial,
+                                                    )
+                                                    val longPress = awaitLongPressOrCancellation(down.id)
+                                                    if (longPress != null) {
+                                                        longPress.consume()
+                                                        longPressParagraph = block.paragraphIndex
+                                                    }
+                                                }
+                                            },
                                     )
                                     if (paragraphGapPx > 0) {
                                         Spacer(modifier = Modifier.height(paragraphGap))
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                longPressParagraph?.let { index ->
+                    ModalBottomSheet(
+                        onDismissRequest = { longPressParagraph = null },
+                        sheetState = rememberBottomSheetState(SheetValue.Expanded),
+                        containerColor = backgroundColor,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                        ) {
+                            Text(
+                                text = "第 ${index + 1} 段",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = secondaryColor,
+                            )
+                            Text(
+                                text = paragraphs.getOrElse(index) { "" }.trim().ifEmpty { "（空段落）" },
+                                style = bodyStyle,
+                                color = textColor,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp, bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        val text = paragraphs.getOrElse(index) { "" }.trim()
+                                        longPressParagraph = null
+                                        if (text.isNotEmpty()) viewModel.speakParagraph(text)
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("听这一段")
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val targetChapter = state.chapters
+                                            .getOrNull(state.chapterIndex)?.id
+                                        val offset = readerStyle.offsetOf(index)
+                                        longPressParagraph = null
+                                        if (!targetChapter.isNullOrBlank()) {
+                                            viewModel.stopSpeaking()
+                                            onEditParagraph(targetChapter, offset)
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("改这一段")
                                 }
                             }
                         }

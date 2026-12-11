@@ -33,13 +33,24 @@ private const val ROUTE_HELP = "help"
 private const val ARG_BOOK_ID = "bookId"
 private const val ARG_CHAPTER_ID = "chapterId"
 private const val ARG_DOC_ID = "docId"
-private const val ROUTE_WRITER = "writer/{$ARG_BOOK_ID}"
+private const val ARG_PARA = "para"
+private const val ROUTE_WRITER = "writer/{$ARG_BOOK_ID}?$ARG_CHAPTER_ID={$ARG_CHAPTER_ID}&$ARG_PARA={$ARG_PARA}"
 private const val ROUTE_OUTLINE = "outline/{$ARG_BOOK_ID}"
 private const val ROUTE_READER = "reader/{$ARG_BOOK_ID}?$ARG_CHAPTER_ID={$ARG_CHAPTER_ID}"
 private const val ROUTE_BOARDS = "boards/{$ARG_BOOK_ID}"
 private const val ROUTE_BOARD = "board/{$ARG_BOOK_ID}/{$ARG_DOC_ID}"
 
-private fun writerRoute(bookId: String): String = "writer/$bookId"
+private fun writerRoute(
+    bookId: String,
+    chapterId: String? = null,
+    paragraphOffset: Int? = null,
+): String {
+    val query = buildList {
+        if (!chapterId.isNullOrBlank()) add("$ARG_CHAPTER_ID=$chapterId")
+        if (paragraphOffset != null) add("$ARG_PARA=$paragraphOffset")
+    }
+    return if (query.isEmpty()) "writer/$bookId" else "writer/$bookId?" + query.joinToString("&")
+}
 
 private fun outlineRoute(bookId: String): String = "outline/$bookId"
 
@@ -112,7 +123,19 @@ fun VoiceTypingApp() {
         }
         composable(
             route = ROUTE_WRITER,
-            arguments = listOf(navArgument(ARG_BOOK_ID) { type = NavType.StringType }),
+            arguments = listOf(
+                navArgument(ARG_BOOK_ID) { type = NavType.StringType },
+                navArgument(ARG_CHAPTER_ID) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument(ARG_PARA) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
         ) { entry ->
             val bookId = entry.arguments?.getString(ARG_BOOK_ID).orEmpty()
             WriterScreen(
@@ -124,6 +147,8 @@ fun VoiceTypingApp() {
                     navController.navigate(readerRoute(bookId, chapterId))
                 },
                 onOpenHelp = { navController.navigate(ROUTE_HELP) },
+                initialChapterId = entry.arguments?.getString(ARG_CHAPTER_ID),
+                initialCaret = entry.arguments?.getString(ARG_PARA)?.toIntOrNull(),
             )
         }
         composable(
@@ -137,10 +162,20 @@ fun VoiceTypingApp() {
                 },
             ),
         ) { entry ->
+            val readerBookId = entry.arguments?.getString(ARG_BOOK_ID).orEmpty()
             ReaderScreen(
-                bookId = entry.arguments?.getString(ARG_BOOK_ID).orEmpty(),
+                bookId = readerBookId,
                 chapterId = entry.arguments?.getString(ARG_CHAPTER_ID),
                 onBack = { navController.popBackStack() },
+                onEditParagraph = { targetChapterId, offset ->
+                    navController.navigate(
+                        writerRoute(
+                            bookId = readerBookId,
+                            chapterId = targetChapterId,
+                            paragraphOffset = offset,
+                        ),
+                    )
+                },
             )
         }
         composable(

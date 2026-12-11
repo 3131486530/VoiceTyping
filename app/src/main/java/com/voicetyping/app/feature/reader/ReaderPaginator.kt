@@ -49,6 +49,13 @@ object ReaderPaginator {
         paragraphGapPx: Int,
         widthPx: Int,
         heightPx: Int,
+        /**
+         * 段落样式化文本（含段首缩进）。
+         *
+         * 传入后分页按带样式的文本实测：字号缩放、加粗、句首放大都会影响行宽行高，
+         * 只在渲染层加样式而测量用纯文本，页末就会出现半行被裁掉。
+         */
+        styledParagraph: ((paragraphIndex: Int, indentPrefix: String) -> AnnotatedString)? = null,
     ): List<ReaderPage> {
         if (widthPx <= 0 || heightPx <= 0) return emptyList()
 
@@ -79,10 +86,10 @@ object ReaderPaginator {
             val raw = paragraphs[index]
             val text = if (raw.isEmpty()) BLANK_LINE else raw
             // 正文里已经带段首全角空格（编辑器写入的真实缩进）时不再叠加
-            val prefix = if (raw.isEmpty() || raw.first().isWhitespace()) "" else indentPrefix
-            val display = prefix + text
+            val prefix = paragraphPrefix(raw, indentPrefix)
+            val measured = styledParagraph?.invoke(index, indentPrefix) ?: AnnotatedString(prefix + text)
             val layout = measurer.measure(
-                text = AnnotatedString(display),
+                text = measured,
                 style = bodyStyle,
                 constraints = Constraints(maxWidth = widthPx),
             )
@@ -150,7 +157,7 @@ object ReaderPaginator {
         val text = if (paragraph.isEmpty()) BLANK_LINE else paragraph
         val start = block.start.coerceIn(0, text.length)
         val end = block.end.coerceIn(start, text.length)
-        val prefix = if (block.start == 0 && paragraph.firstOrNull()?.isWhitespace() != true) indentPrefix else ""
+        val prefix = if (block.start == 0) paragraphPrefix(paragraph, indentPrefix) else ""
         return prefix + text.substring(start, end)
     }
 

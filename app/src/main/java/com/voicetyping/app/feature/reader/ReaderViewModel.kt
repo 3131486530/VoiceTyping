@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.voicetyping.app.data.BookStore
 import com.voicetyping.app.data.ChapterMeta
+import com.voicetyping.app.data.RichBody
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -23,7 +24,10 @@ data class ReaderUiState(
     val chapters: List<ChapterMeta> = emptyList(),
     val chapterIndex: Int = 0,
     val chapterTitle: String = "",
+    val chapterId: String = "",
     val content: String = "",
+    /** 当前章节的用户富文本样式，阅读模式按它还原写作页的加粗、对齐、字号缩放等样式 */
+    val richBody: RichBody = RichBody(""),
     /** 首次进入或回到上次阅读的章节时恢复的页码，切章后归零 */
     val initialPage: Int = 0,
     val settings: ReaderSettings = ReaderSettings(),
@@ -116,11 +120,15 @@ class ReaderViewModel(
         viewModelScope.launch {
             stopSpeaking()
             val content = store.readContent(bookId, chapter.id)
+            val richBody = runCatching { store.readRichBody(bookId, chapter.id) }
+                .getOrElse { RichBody(content) }
             _state.value = _state.value.copy(
                 loading = false,
                 chapterIndex = index,
                 chapterTitle = chapter.title,
+                chapterId = chapter.id,
                 content = content,
+                richBody = richBody,
                 initialPage = resumePage,
             )
             progressStore.save(bookId, chapter.id, resumePage)
@@ -160,6 +168,28 @@ class ReaderViewModel(
 
     fun prepareSpeech() {
         tts.prepare()
+    }
+
+    /**
+     * 重读当前章节正文与样式，不改变章节、页码与朗读状态。
+     *
+     * 从阅读页跳到写作页改完段落再返回时调用，让阅读页拿到最新正文。
+     */
+    fun reloadChapterContent() {
+        val current = _state.value
+        val chapter = current.chapters.getOrNull(current.chapterIndex) ?: return
+        viewModelScope.launch {
+            val content = store.readContent(bookId, chapter.id)
+            val richBody = runCatching { store.readRichBody(bookId, chapter.id) }
+                .getOrElse { RichBody(content) }
+            if (content == current.content && richBody == current.richBody) return@launch
+            _state.value = _state.value.copy(content = content, richBody = richBody)
+        }
+    }
+
+    /** 朗读单个段落，不参与整页续读，读完不会自动翻页 */
+    fun speakParagraph(text: String) {
+        speakPage(text, -1)
     }
 
     /** 朗读指定页文本，[page] 为该页在当前章节中的序号 */
