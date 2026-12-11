@@ -24,7 +24,7 @@ import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.HelpCenter
+import androidx.compose.material.icons.automirrored.outlined.HelpCenter
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Settings
@@ -138,7 +138,7 @@ fun ToolsScreen(
             )
             ToolSpacer()
             ToolTile(
-                icon = Icons.Outlined.HelpCenter,
+                icon = Icons.AutoMirrored.Outlined.HelpCenter,
                 title = "帮助",
                 subtitle = "使用指南与常见问题解答",
                 onClick = onOpenHelp,

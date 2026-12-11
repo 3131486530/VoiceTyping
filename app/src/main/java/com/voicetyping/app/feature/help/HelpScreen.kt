@@ -34,8 +34,8 @@ import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Card
@@ -146,7 +146,7 @@ private val HELP_GUIDES = listOf(
         ),
     ),
     HelpEntry(
-        icon = Icons.Outlined.MenuBook,
+        icon = Icons.AutoMirrored.Outlined.MenuBook,
         title = "阅读模式与朗读",
         points = listOf(
             "阅读模式把正文排成整页阅读版式，可调字号与显示效果，方便通读全章。",
@@ -194,7 +194,7 @@ private val HELP_GUIDES = listOf(
 
 private val HELP_FAQS = listOf(
     HelpEntry(
-        icon = Icons.Outlined.HelpOutline,
+        icon = Icons.AutoMirrored.Outlined.HelpOutline,
         title = "我的稿子会被上传到服务器吗？",
         points = listOf(
             "不会。作品、章节、设定等创作数据默认保存在本机，不联网也能正常写作。",
@@ -202,7 +202,7 @@ private val HELP_FAQS = listOf(
         ),
     ),
     HelpEntry(
-        icon = Icons.Outlined.HelpOutline,
+        icon = Icons.AutoMirrored.Outlined.HelpOutline,
         title = "换手机后怎么把作品带过去？",
         points = listOf(
             "先在旧设备完成一次云同步，再在新设备用同一个 WebDAV 账号连接并同步。",
@@ -210,7 +210,7 @@ private val HELP_FAQS = listOf(
         ),
     ),
     HelpEntry(
-        icon = Icons.Outlined.HelpOutline,
+        icon = Icons.AutoMirrored.Outlined.HelpOutline,
         title = "云同步一直连接失败怎么办？",
         points = listOf(
             "先确认服务器地址完整、以 https:// 开头，账号与密码没有多余空格。",
@@ -219,7 +219,7 @@ private val HELP_FAQS = listOf(
         ),
     ),
     HelpEntry(
-        icon = Icons.Outlined.HelpOutline,
+        icon = Icons.AutoMirrored.Outlined.HelpOutline,
         title = "同步后出现「冲突副本」是什么？",
         points = listOf(
             "表示同一文件在本机与云端都被改动过。应用会把其中一版另存为冲突副本，不会直接覆盖你的内容。",
@@ -227,7 +227,7 @@ private val HELP_FAQS = listOf(
         ),
     ),
     HelpEntry(
-        icon = Icons.Outlined.HelpOutline,
+        icon = Icons.AutoMirrored.Outlined.HelpOutline,
         title = "误删的章节还能找回来吗？",
         points = listOf(
             "能。被删除的作品与章节会先进入「回收站」，在工具页进入回收站即可恢复。",
@@ -235,7 +235,7 @@ private val HELP_FAQS = listOf(
         ),
     ),
     HelpEntry(
-        icon = Icons.Outlined.HelpOutline,
+        icon = Icons.AutoMirrored.Outlined.HelpOutline,
         title = "写作时内容会自动保存吗？",
         points = listOf(
             "会自动保存。正文改动会写入本机，不需要手动点保存。",
@@ -243,7 +243,7 @@ private val HELP_FAQS = listOf(
         ),
     ),
     HelpEntry(
-        icon = Icons.Outlined.HelpOutline,
+        icon = Icons.AutoMirrored.Outlined.HelpOutline,
         title = "想反馈问题或建议怎么联系？",
         points = listOf(
             "点本页底部的「反馈建议」可以跳转到项目 Issue 页提交。",
@@ -251,7 +251,7 @@ private val HELP_FAQS = listOf(
         ),
     ),
     HelpEntry(
-        icon = Icons.Outlined.HelpOutline,
+        icon = Icons.AutoMirrored.Outlined.HelpOutline,
         title = "纸张模式在哪里打开？",
         points = listOf(
             "纸张模式会把正文按 A4 分页显示，需要足够的横向空间，手机屏幕放不下，因此端内不提供。",
@@ -259,7 +259,7 @@ private val HELP_FAQS = listOf(
         ),
     ),
     HelpEntry(
-        icon = Icons.Outlined.HelpOutline,
+        icon = Icons.AutoMirrored.Outlined.HelpOutline,
         title = "不会用的功能去哪里查？",
         points = listOf(
             "在工具页点「帮助」即可进入本页，功能指南与常见问题按使用场景分组，可以按需查阅。",
