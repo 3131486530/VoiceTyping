@@ -11,6 +11,7 @@ import com.voicetyping.app.data.BookStore
 import com.voicetyping.app.data.ChapterMeta
 import com.voicetyping.app.data.ChapterWordCountStore
 import com.voicetyping.app.data.RichBody
+import com.voicetyping.app.data.RichSpan
 import com.voicetyping.app.data.WritingStatsStore
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
@@ -66,6 +67,7 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
 
     private var saveJob: Job? = null
     private var lastSavedText: String = ""
+    private var lastSavedSpans: List<RichSpan> = emptyList()
 
     /** 待落盘的键盘输入字数与码字时长，保存成功时一并写入统计 */
     private var pendingTypedChars = 0
