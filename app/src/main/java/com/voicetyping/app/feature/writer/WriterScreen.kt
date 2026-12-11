@@ -221,21 +221,22 @@ fun WriterScreen(
     // 高亮以文字颜色呈现：着色区间在样式写入的同一个事务里按当前正文重算，
     // 不再单独画背景块，避免文字与底层色块错位。
     val mdTintProvider: (String) -> List<MdTextTint> = remember(highlightGroups) {
-        var cachedText: String? = null
-        var cachedTints: List<MdTextTint> = emptyList()
-        { source ->
-            if (source.isEmpty() || highlightGroups.isEmpty() || source.length > MarkdownStyler.MAX_STYLED_LENGTH) {
-                emptyList()
-            } else if (source == cachedText) {
+        object : (String) -> List<MdTextTint> {
+            private var cachedText: String? = null
+            private var cachedTints: List<MdTextTint> = emptyList()
+
+            override fun invoke(source: String): List<MdTextTint> {
+                if (source.isEmpty() || highlightGroups.isEmpty() || source.length > MarkdownStyler.MAX_STYLED_LENGTH) {
+                    return emptyList()
+                }
                 // 输入事务与兜底监听常常对同一份正文各算一次，命中缓存直接复用，避免重复跑全篇正则
-                cachedTints
-            } else {
+                if (source == cachedText) return cachedTints
                 val tints = HighlightMatcher.findRanges(source, highlightGroups).map { range ->
                     MdTextTint(range.start, range.end, parseHighlightColor(range.colorHex))
                 }
                 cachedText = source
                 cachedTints = tints
-                tints
+                return tints
             }
         }
     }
