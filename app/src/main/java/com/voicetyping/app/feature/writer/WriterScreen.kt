@@ -222,7 +222,8 @@ fun WriterScreen(
     var chapterSensitiveHits by remember { mutableStateOf(0) }
     var caretTarget by remember { mutableStateOf(initialCaret) }
 
-    val editorText = fieldState.text.toString()
+    // 章节正文可能十万字级：只在文本真正变化时做一次 toString，避免每次重组都整篇拷贝
+    val editorText = remember(fieldState.text) { fieldState.text.toString() }
     val highlightGroups = remember(highlightConfig, dialogueHighlight, dialogueColorHex) {
         buildList<HighlightGroup> {
             // 命中区间"先出现的分组优先"（重叠部分直接丢弃），自定义词库更具体，
@@ -233,17 +234,14 @@ fun WriterScreen(
     }
     // 高亮以文字颜色呈现：区间按当前正文重算后交给渲染层，不写进 TextFieldState，
     // 因此删改文字不会残留错位的着色区间。
-    val editorTints: List<TextTint> = remember(editorText, highlightGroups) {
-        if (editorText.isEmpty() || highlightGroups.isEmpty() || editorText.length > MAX_TINT_LENGTH) {
-            emptyList()
-        } else {
-            HighlightMatcher.findRanges(editorText, highlightGroups).map { range ->
-                TextTint(range.start, range.end, parseHighlightColor(range.colorHex))
-            }
-        }
-    }
+    // 着色走独立管线：组词期不重算、防抖、后台线程、段落级增量，代价不再压在主线程单帧里
+    val editorTints: List<TextTint> = rememberEditorTints(
+        text = editorText,
+        groups = highlightGroups,
+        composing = fieldState.composition != null,
+    )
     val matches = remember(editorText, findQuery, caseSensitive) {
-        findMatches(editorText, findQuery, caseSensitive)
+        if (findQuery.isEmpty()) emptyList() else findMatches(editorText, findQuery, caseSensitive)
     }
     val safeMatchIndex = if (matches.isEmpty()) {
         0
@@ -1217,12 +1215,17 @@ private fun ChapterEditor(
                                 // 回车先按"跳出符号对 / 有序列表接序"处理；样式由渲染层生成，
                                 // 这里不再重建 span，输入事务保持轻量。
                                 val before = previousText.get()
-                                applySmartLineBreak(before, lineBreakSymbols, layout.pairJumpEnabled)
-                                // 换行落地后立刻补段首缩进，光标随之落在缩进之后
-                                if (layout.firstLineIndentEnabled) {
-                                    applyFirstLineIndentAfterEnter(before)
+                                val after = asCharSequence()
+                                // 只有长度变化 1~2 才可能是回车；其余按键直接跳过，
+                                // 免掉每键一次的整章 diff（原来每次按键都要比对十万字）
+                                if (after.length - before.length in 1..2) {
+                                    applySmartLineBreak(before, lineBreakSymbols, layout.pairJumpEnabled)
+                                    // 换行落地后立刻补段首缩进，光标随之落在缩进之后
+                                    if (layout.firstLineIndentEnabled) {
+                                        applyFirstLineIndentAfterEnter(before)
+                                    }
                                 }
-                                previousText.set(asCharSequence().toString())
+                                previousText.set(after.toString())
                             }
                         },
                         outputTransformation = outputTransformation,
@@ -1243,7 +1246,8 @@ private fun ChapterEditor(
                                 if (!sel.collapsed) return@onPreviewKeyEvent false
                                 val caret = sel.start
                                 if (caret <= 0) return@onPreviewKeyEvent false
-                                val body = fieldState.text.toString()
+                                // 直接读 CharSequence，退格这条热路径不再整章拷贝
+                                val body: CharSequence = fieldState.text
                                 val segmentStart = body.lastIndexOf('\n', caret - 1) + 1
                                 // 光标停在段首缩进里、这一段还没写正文：整段并回上一段末尾，
                                 // 不再一个个吞掉缩进字符

@@ -150,15 +150,18 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
         // 退格还会把虚拟缩进"删"掉，所以整块撤掉了。
 
         // 1) 句首首字加粗放大，直接在正文上扫描。
-        val leadSize = (config.fontSizeSp * LEAD_SCALE).sp
-        var paragraphStart = 0
-        while (paragraphStart < length) {
-            var paragraphEnd = paragraphStart
-            while (paragraphEnd < length && charAt(paragraphEnd) != '\n') paragraphEnd++
-            if (paragraphEnd > paragraphStart && config.leadEnabled) {
-                applySentenceLead(paragraphStart, paragraphEnd, leadSize)
+        //    关闭该样式时整块跳过：这段扫描是 O(全章字数)，每帧白跑一次是纯浪费。
+        if (config.leadEnabled) {
+            val leadSize = (config.fontSizeSp * LEAD_SCALE).sp
+            var paragraphStart = 0
+            while (paragraphStart < length) {
+                var paragraphEnd = paragraphStart
+                while (paragraphEnd < length && charAt(paragraphEnd) != '\n') paragraphEnd++
+                if (paragraphEnd > paragraphStart) {
+                    applySentenceLead(paragraphStart, paragraphEnd, leadSize)
+                }
+                paragraphStart = paragraphEnd + 1
             }
-            paragraphStart = paragraphEnd + 1
         }
 
         // 2) 高亮区间原样落到显示层，不做偏移映射。

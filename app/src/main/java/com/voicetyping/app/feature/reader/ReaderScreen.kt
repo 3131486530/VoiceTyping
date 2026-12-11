@@ -62,8 +62,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -331,13 +332,14 @@ fun ReaderScreen(
                             beyondViewportPageCount = 1,
                         ) { pageIndex ->
                             val page = pages[pageIndex]
+                            // 每段在页面内的位置，长按命中时据此定位段落序号。
+                            // 按页号分开存：翻页后不会拿上一页的旧坐标去命中
+                            val pageRects = remember(pageIndex) { mutableMapOf<Int, Rect>() }
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(
-                                        horizontal = ReaderHorizontalPadding,
-                                        vertical = ReaderVerticalPadding,
-                                    )
+                                    // 手势在 padding 之前：事件坐标与段落的 boundsInParent
+                                    // 都相对页面原点，纵向比较才不会差出一个上边距
                                     .pointerInput(pageIndex) {
                                         detectTapGestures { offset ->
                                             val width = size.width.toFloat()
@@ -363,7 +365,45 @@ fun ReaderScreen(
                                                 else -> showBars = !showBars
                                             }
                                         }
-                                    },
+                                    }
+                                    .pointerInput(pageIndex) {
+                                        // 长按识别放在内层：Main 阶段先于轻触手势拿到事件，
+                                        // 命中段落才消费，轻触与翻页拖动照旧
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            val longPress = awaitLongPressOrCancellation(down.id)
+                                            if (longPress != null) {
+                                                longPress.consume()
+                                                val entries = pageRects.entries
+                                                val y = down.position.y
+                                                val top = entries.minOfOrNull { it.value.top }
+                                                val bottom = entries.maxOfOrNull { it.value.bottom }
+                                                val margin = 12.dp.toPx()
+                                                // 长按落在正文区（含段间空隙）才算段落长按，
+                                                // 标题与留白处保持静默，不误弹面板
+                                                if (top != null && bottom != null &&
+                                                    y >= top - margin && y <= bottom + margin
+                                                ) {
+                                                    val hit = entries
+                                                        .firstOrNull {
+                                                            y >= it.value.top && y < it.value.bottom
+                                                        }
+                                                        ?.key
+                                                        ?: entries.minByOrNull {
+                                                            val delta = y - it.value.center.y
+                                                            if (delta < 0) -delta else delta
+                                                        }?.key
+                                                    if (hit != null) {
+                                                        longPressParagraph = hit
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .padding(
+                                        horizontal = ReaderHorizontalPadding,
+                                        vertical = ReaderVerticalPadding,
+                                    ),
                             ) {
                                 if (page.hasTitle && state.settings.showChapterTitle) {
                                     Text(
@@ -385,18 +425,10 @@ fun ReaderScreen(
                                         style = bodyStyle,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .pointerInput(block.paragraphIndex) {
-                                                // 只旁听长按、不消费按下，轻触仍交给整页翻页手势
-                                                awaitEachGesture {
-                                                    val down = awaitFirstDown(
-                                                        requireUnconsumed = false,
-                                                        pass = PointerEventPass.Initial,
-                                                    )
-                                                    val longPress = awaitLongPressOrCancellation(down.id)
-                                                    if (longPress != null) {
-                                                        longPress.consume()
-                                                        longPressParagraph = block.paragraphIndex
-                                                    }
+                                            .onGloballyPositioned { coordinates ->
+                                                if (coordinates.isAttached) {
+                                                    pageRects[block.paragraphIndex] =
+                                                        coordinates.boundsInParent()
                                                 }
                                             },
                                     )

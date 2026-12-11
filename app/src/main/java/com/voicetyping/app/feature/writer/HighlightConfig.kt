@@ -1,5 +1,6 @@
 package com.voicetyping.app.feature.writer
 
+import com.voicetyping.app.feature.richtext.TextTint
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -228,6 +229,39 @@ object HighlightMatcher {
 
     private const val MAX_MATCHES_PER_PATTERN = 400
 
+    /** 正则编译缓存：同一条正则每帧都被重新编译是这个模块最大的隐性开销 */
+    private val regexCache = object : LinkedHashMap<String, Regex>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Regex>) = size > 64
+    }
+
+    /**
+     * 段落级着色缓存：key 是段落原文，value 是段内相对偏移的着色区间。
+     * 改一段只重算一段，其余段落直接命中缓存。
+     */
+    private val paragraphCache = object : LinkedHashMap<String, List<TextTint>>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<TextTint>>) =
+            size > 2048
+    }
+
+    /** 词库或配色变化后调用，避免旧配色残留在缓存里 */
+    fun clearParagraphCache() {
+        synchronized(paragraphCache) { paragraphCache.clear() }
+        synchronized(regexCache) { regexCache.clear() }
+    }
+
+    private fun regexOf(pattern: String): Regex? {
+        synchronized(regexCache) {
+            regexCache[pattern]?.let { return it }
+        }
+        val compiled = try {
+            Regex(pattern, RegexOption.MULTILINE)
+        } catch (_: Throwable) {
+            return null
+        }
+        synchronized(regexCache) { regexCache[pattern] = compiled }
+        return compiled
+    }
+
     fun isValidRegex(pattern: String): Boolean = try {
         // 编译一次即校验语法，返回其 pattern 以满足"使用返回值"的编译约束
         Regex(pattern, RegexOption.MULTILINE).pattern.isNotEmpty()
@@ -238,6 +272,52 @@ object HighlightMatcher {
     /** 统计词库中语法非法的正则条数，保存前提示用 */
     fun invalidRegexCount(items: List<HighlightItem>): Int =
         items.count { it.isRegex && !isValidRegex(it.keyword) }
+
+    /**
+     * 段落增量版本：先按换行切段，段内匹配并缓存，再把段内偏移平移成全文偏移。
+     * 段落之间互不影响，所以"改一段只算一段"。
+     *
+     * 只要词库里存在跨行词条（含换行符）或含换行的正则，分段就不可靠，
+     * 此时退回整篇匹配，保证结果与原来完全一致。
+     */
+    fun findTints(text: String, groups: List<HighlightGroup>): List<TextTint> {
+        if (text.isEmpty() || groups.isEmpty()) return emptyList()
+        val crossesParagraph = groups.any { group ->
+            group.items.any { it.keyword.contains('\n') }
+        }
+        if (crossesParagraph) {
+            return findRanges(text, groups).map { range ->
+                TextTint(range.start, range.end, parseHighlightColor(range.colorHex))
+            }
+        }
+        val out = ArrayList<TextTint>()
+        var lineStart = 0
+        while (lineStart <= text.length) {
+            if (out.size >= MAX_RANGES) break
+            var lineEnd = text.indexOf('\n', lineStart)
+            if (lineEnd < 0) lineEnd = text.length
+            if (lineEnd > lineStart) {
+                val line = text.substring(lineStart, lineEnd)
+                val lineTints = cachedLineTints(line, groups)
+                for (tint in lineTints) {
+                    if (out.size >= MAX_RANGES) break
+                    out.add(TextTint(tint.start + lineStart, tint.end + lineStart, tint.color))
+                }
+            }
+            if (lineEnd >= text.length) break
+            lineStart = lineEnd + 1
+        }
+        return out
+    }
+
+    private fun cachedLineTints(line: String, groups: List<HighlightGroup>): List<TextTint> {
+        synchronized(paragraphCache) { paragraphCache[line] }?.let { return it }
+        val computed = findRanges(line, groups).map { range ->
+            TextTint(range.start, range.end, parseHighlightColor(range.colorHex))
+        }
+        synchronized(paragraphCache) { paragraphCache[line] = computed }
+        return computed
+    }
 
     fun findRanges(text: String, groups: List<HighlightGroup>): List<HighlightRange> {
         if (text.isEmpty() || groups.isEmpty()) return emptyList()
@@ -278,11 +358,7 @@ object HighlightMatcher {
         colorHex: String,
         out: MutableList<HighlightRange>,
     ) {
-        val regex = try {
-            Regex(pattern, RegexOption.MULTILINE)
-        } catch (_: Throwable) {
-            return
-        }
+        val regex = regexOf(pattern) ?: return
         var scanned = 0
         regex.findAll(text).forEach { match ->
             if (scanned >= MAX_MATCHES_PER_PATTERN || out.size >= MAX_RANGES) return@forEach
