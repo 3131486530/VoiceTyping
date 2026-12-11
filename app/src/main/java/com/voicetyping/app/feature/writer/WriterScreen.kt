@@ -1137,13 +1137,15 @@ private fun ChapterEditor(
         )
     }
     LaunchedEffect(fieldState, mdPalette) {
-        snapshotFlow { fieldState.text.toString() }.collectLatest { value ->
-            if (value.isEmpty()) return@collectLatest
-            // 输入法还在组合时先不动样式，避免打断候选词上屏
-            delay(160)
-            if (fieldState.composition != null) return@collectLatest
-            MarkdownStyler.applyTo(fieldState, MarkdownStyler.style(value, mdPalette))
-        }
+        // 文本和输入法组合态一起监听：组合结束（composition 变 null）时也会补一次，
+        // 这样样式随每次文本变更当帧生效，不再靠延迟等待。
+        snapshotFlow { fieldState.text.toString() to fieldState.composition }
+            .collectLatest { (value, composing) ->
+                if (value.isEmpty()) return@collectLatest
+                // 组合态写样式会打断候选词上屏，此时先跳过，等组合结束那一次立刻补齐。
+                if (composing != null) return@collectLatest
+                MarkdownStyler.applyTo(fieldState, MarkdownStyler.style(value, mdPalette))
+            }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {

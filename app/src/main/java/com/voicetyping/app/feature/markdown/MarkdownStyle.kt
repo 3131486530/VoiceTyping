@@ -44,30 +44,39 @@ object MarkdownStyler {
     }
 
     /**
-     * 把样式写回输入框：先清掉上一轮样式，再按新文本重新铺。
+     * 把样式写回输入框。
+     *
+     * 不做"全清再重铺"：那样每输入一个字都会先出现一帧无样式文本，视觉上就是闪一下。
+     * 这里先算出目标样式集合与当前样式的差集，只增删真正变化的片段；
+     * 集合完全一致时直接返回，连一次 edit 都不触发，避免无谓的重排与重绘。
      * 只改样式不动文本，因此不会触发文本变更回调，也不会移动光标。
      */
     fun applyTo(state: TextFieldState, styled: MdStyledText) {
         state.edit {
             if (length == 0) return@edit
             val full = TextRange(0, length)
-            getSpanStyles(full).forEach { removeStyle(it) }
+
+            val existingSpans = getSpanStyles(full).toMutableList()
+            val wantedSpans = styled.spans
+
+            if (existingSpans.size == wantedSpans.size &&
+                existingSpans.indices.all { existingSpans[it] == wantedSpans[it] }
+            ) {
+                return@edit
+            }
+
+            val wantedKeys = wantedSpans.mapTo(HashSet()) { Triple(it.start, it.end, it.item) }
+            existingSpans
+                .filter { Triple(it.start, it.end, it.item) !in wantedKeys }
+                .forEach { removeStyle(it) }
+
+            val existingKeys = existingSpans.mapTo(HashSet()) { Triple(it.start, it.end, it.item) }
+            wantedSpans
+                .filter { Triple(it.start, it.end, it.item) !in existingKeys }
+                .forEach { addStyle(it.item, it.start, it.end) }
+
+            // 段落样式当前不再产生，仍清理历史残留，避免旧版本写入的样式一直留着。
             getParagraphStyles(full).forEach { removeStyle(it) }
-
-            fun putSpan(start: Int, end: Int, style: SpanStyle) {
-                val from = start.coerceIn(0, length)
-                val to = end.coerceIn(from, length)
-                if (to > from) addStyle(style, from, to)
-            }
-
-            fun putParagraph(start: Int, end: Int, style: ParagraphStyle) {
-                val from = start.coerceIn(0, length)
-                val to = end.coerceIn(from, length)
-                if (to > from) addStyle(style, from, to)
-            }
-
-            styled.spans.forEach { putSpan(it.start, it.end, it.item) }
-            styled.paragraphs.forEach { putParagraph(it.start, it.end, it.item) }
         }
     }
 
