@@ -58,6 +58,10 @@ fun SyncScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    // Compose 1.10 起 VisualTransformation 方案整体标记弃用，密码框的新替代品
+    // BasicSecureTextField 尚无 Material 外框，这里沿用旧方案并局部抑制告警。
+    @Suppress("DEPRECATION")
+    val passwordMask = remember { PasswordVisualTransformation() }
 
     LaunchedEffect(state.message) {
         val message = state.message
@@ -117,7 +121,7 @@ fun SyncScreen(
                         label = { Text("应用密码") },
                         singleLine = true,
                         enabled = !state.busy,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = passwordMask,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(12.dp))
