@@ -20,6 +20,9 @@ data class UpdateCheckResult(
 
 class UpdateException(message: String) : Exception(message)
 
+/** 仓库还没有任何发布版本。 */
+class ReleaseNotFoundException : Exception("未找到发布版本")
+
 /** 版本号归一化与比较，只认数字段，忽略 v 前缀与预发布后缀。 */
 object VersionComparator {
 

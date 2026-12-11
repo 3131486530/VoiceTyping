@@ -46,6 +46,7 @@ fun SettingsScreen(
     onOpenImport: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenSync: () -> Unit,
+    onOpenAbout: () -> Unit,
     viewModel: SettingsViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
