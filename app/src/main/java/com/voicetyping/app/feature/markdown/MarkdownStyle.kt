@@ -10,7 +10,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 /** 实时渲染要用的颜色，全部由调用方按主题传入，样式层不直接读 MaterialTheme。 */
@@ -37,9 +36,9 @@ object MarkdownStyler {
     /** 超长章节不做逐字符解析，避免输入时掉帧。 */
     private const val MAX_STYLED_LENGTH = 60000
 
-    fun style(text: String, palette: MdPalette, baseFontSize: TextUnit): MdStyledText {
+    fun style(text: String, palette: MdPalette): MdStyledText {
         if (text.isEmpty() || text.length > MAX_STYLED_LENGTH) return MdStyledText()
-        val builder = StyleBuilder(text, palette, baseFontSize)
+        val builder = StyleBuilder(text, palette)
         builder.walk()
         return MdStyledText(builder.spans, builder.paragraphs)
     }
@@ -75,7 +74,6 @@ object MarkdownStyler {
     private class StyleBuilder(
         private val text: String,
         private val palette: MdPalette,
-        private val baseFontSize: TextUnit,
     ) {
         val spans = mutableListOf<AnnotatedString.Range<SpanStyle>>()
         val paragraphs = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
@@ -250,25 +248,38 @@ object MarkdownStyler {
         }
 
         /**
-         * 标题层次用字号差表达，不使用 ParagraphStyle.lineHeight：
-         * 段落行高会把整行高度加到段落末尾，标题行回车后新空行被撑高，
-         * 视觉上多出一个空行、光标落到第三行、正文也输在第三行。
+         * 标题层次只用字重、颜色、字间距与淡背景表达，**不改字号、不设段落行高**。
+         *
+         * 原因：输入框的 textStyle 已有固定 lineHeight（字号 × 行距倍数），
+         * 一旦标题字号超过这个行高，字形会整体向下挤压，光标位置视觉上跑到下一行；
+         * 段落行高则会在段末留出整行空白，回车后同样表现为多空一行。
+         * 背景色只影响字符范围底色，不参与行高计算，因此可以安全地用来区分层级。
          */
         private fun headingStyle(level: Int): SpanStyle {
             val spacing = when {
-                level <= 1 -> 0.8.sp
-                level == 2 -> 0.5.sp
+                level <= 1 -> 0.6.sp
+                level == 2 -> 0.4.sp
                 else -> 0.2.sp
             }
-            val scale = when {
-                level <= 1 -> 1.35f
-                level == 2 -> 1.2f
-                else -> 1.1f
+            val weight = when {
+                level <= 1 -> FontWeight.Black
+                level == 2 -> FontWeight.Bold
+                else -> FontWeight.SemiBold
+            }
+            val emphasis = when {
+                level <= 1 -> 1f
+                level == 2 -> 0.88f
+                else -> 0.76f
+            }
+            val tint = when {
+                level <= 1 -> 0.12f
+                level == 2 -> 0.08f
+                else -> 0.05f
             }
             return SpanStyle(
-                fontSize = if (baseFontSize.isSp) baseFontSize * scale else TextUnit.Unspecified,
-                fontWeight = FontWeight.Bold,
-                color = if (level <= 2) palette.accent else palette.accent.copy(alpha = 0.85f),
+                fontWeight = weight,
+                color = palette.accent.copy(alpha = emphasis),
+                background = palette.accent.copy(alpha = tint),
                 letterSpacing = spacing,
             )
         }
@@ -352,8 +363,8 @@ object MarkdownStyler {
 }
 
 /** 把 Markdown 正文转成带样式的字符串，供只读场景（如分享、导出预览）复用。 */
-fun String.toMarkdownAnnotatedString(palette: MdPalette, baseFontSize: TextUnit): AnnotatedString {
-    val styled = MarkdownStyler.style(this, palette, baseFontSize)
+fun String.toMarkdownAnnotatedString(palette: MdPalette): AnnotatedString {
+    val styled = MarkdownStyler.style(this, palette)
     return AnnotatedString(
         text = this,
         spanStyles = styled.spans,

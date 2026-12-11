@@ -138,10 +138,13 @@ object MarkdownEditor {
         val block = text.substring(lineStart, safeBlockEnd)
         val lines = block.split('\n')
         val family = familyOf(prefix)
-        val allPrefixed = lines.filter { it.isNotBlank() }.all { line -> family.containsMatchIn(line) }
+        // 全空行时 all{} 会因空集合返回 true，导致在空行上点标题毫无反应，这里先取出非空行再判定。
+        val meaningful = lines.filter { it.isNotBlank() }
+        val allPrefixed = meaningful.isNotEmpty() && meaningful.all { line -> family.containsMatchIn(line) }
         val rewrittenLines = lines.map { line ->
             when {
-                line.isBlank() -> line
+                // 多行选区里的空行保持原样；整块都是空行时则按目标前缀补齐，否则工具条点了没反应。
+                line.isBlank() && meaningful.isNotEmpty() -> line
                 allPrefixed -> line.replaceFirst(anyLinePrefix, "$1")
                 else -> prefix + line.replaceFirst(anyLinePrefix, "$1")
             }

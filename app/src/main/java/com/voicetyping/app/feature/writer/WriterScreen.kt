@@ -1136,14 +1136,13 @@ private fun ChapterEditor(
             codeBackground = colorScheme.surfaceVariant.copy(alpha = 0.65f),
         )
     }
-    val mdFontSize = bodyStyle.fontSize
-    LaunchedEffect(fieldState, mdPalette, mdFontSize) {
+    LaunchedEffect(fieldState, mdPalette) {
         snapshotFlow { fieldState.text.toString() }.collectLatest { value ->
             if (value.isEmpty()) return@collectLatest
             // 输入法还在组合时先不动样式，避免打断候选词上屏
             delay(160)
             if (fieldState.composition != null) return@collectLatest
-            MarkdownStyler.applyTo(fieldState, MarkdownStyler.style(value, mdPalette, mdFontSize))
+            MarkdownStyler.applyTo(fieldState, MarkdownStyler.style(value, mdPalette))
         }
     }
 
