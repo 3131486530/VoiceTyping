@@ -99,6 +99,7 @@ import com.voicetyping.app.data.countWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import com.voicetyping.app.feature.markdown.MarkdownStyler
+import com.voicetyping.app.feature.markdown.applyMarkdownStyles
 import com.voicetyping.app.feature.markdown.MarkdownToolbar
 import com.voicetyping.app.feature.markdown.MdPalette
 import com.voicetyping.app.feature.namegen.NameGenSheet
@@ -106,9 +107,11 @@ import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.text.TextRange
+import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -173,6 +176,16 @@ fun WriterScreen(
     var deletingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
 
     val fieldState = rememberTextFieldState()
+
+    // Markdown 实时渲染配色；程序化改写正文时要把样式和文本放进同一个事务提交。
+    val mdColorScheme = MaterialTheme.colorScheme
+    val mdPalette = remember(mdColorScheme) {
+        MdPalette(
+            accent = mdColorScheme.primary,
+            muted = mdColorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            codeBackground = mdColorScheme.surfaceVariant.copy(alpha = 0.65f),
+        )
+    }
     var showFind by remember { mutableStateOf(false) }
     var showReplace by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
@@ -316,6 +329,7 @@ fun WriterScreen(
         fieldState.edit {
             replace(0, length, output.text)
             selection = TextRange(output.cursorOffset.coerceIn(0, output.text.length))
+                applyMarkdownStyles(mdPalette)
         }
         localMessage = "已按规则整理段落"
     }
@@ -330,6 +344,7 @@ fun WriterScreen(
             val end = selection.end.coerceIn(start, length)
             replace(start, end, raw)
             selection = TextRange(start + raw.length)
+            applyMarkdownStyles(mdPalette)
         }
     }
 
@@ -521,6 +536,7 @@ fun WriterScreen(
                             fieldState.edit {
                                 replace(range.first, range.last + 1, replaceQuery)
                                 selection = TextRange(range.first + replaceQuery.length)
+                                applyMarkdownStyles(mdPalette)
                             }
                         }
                     },
@@ -530,6 +546,7 @@ fun WriterScreen(
                                 for (range in matches.asReversed()) {
                                     replace(range.first, range.last + 1, replaceQuery)
                                 }
+                                applyMarkdownStyles(mdPalette)
                             }
                             matchIndex = 0
                         }
@@ -571,6 +588,7 @@ fun WriterScreen(
                     fontSizeSp = fontSizeSp,
                     lineHeightScale = lineHeightScale,
                     layout = layout,
+                    mdPalette = mdPalette,
                     highlightRanges = highlightRanges,
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
@@ -594,6 +612,7 @@ fun WriterScreen(
             if (currentChapter != null) {
                 MarkdownToolbar(
                     state = fieldState,
+                    palette = mdPalette,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1073,6 +1092,7 @@ private fun ChapterEditor(
     fontSizeSp: Float,
     lineHeightScale: Float,
     layout: LayoutOptions,
+    mdPalette: MdPalette,
     highlightRanges: List<HighlightRange> = emptyList(),
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
@@ -1081,11 +1101,29 @@ private fun ChapterEditor(
 ) {
     val scrollState = rememberScrollState()
     var lastReported by remember { mutableStateOf(text) }
+    // 记录最近一次已同步样式的正文，用来判断兜底监听是否需要重算。
+    val styleSyncedText = remember { AtomicReference("") }
 
-    LaunchedEffect(text) {
+    LaunchedEffect(text, mdPalette) {
         if (fieldState.text.toString() != text) {
             lastReported = text
-            fieldState.setTextAndPlaceCursorAtEnd(text)
+            // 外部改写正文时，文本和样式一起提交，避免先看到一帧无样式的纯文本。
+            fieldState.edit {
+                replace(0, length, text)
+                selection = TextRange(text.length)
+                applyMarkdownStyles(mdPalette)
+            }
+            styleSyncedText.set(text)
+        }
+    }
+    // 兜底：常规输入走 InputTransformation 已同步样式，这里只处理自动替换这类内部改写，
+    // 已同步过的正文直接跳过，不会在每次输入后再重建一遍样式。
+    LaunchedEffect(fieldState, mdPalette) {
+        snapshotFlow { fieldState.text.toString() }.collect { value ->
+            if (value != styleSyncedText.get()) {
+                MarkdownStyler.applyTo(fieldState, mdPalette)
+                styleSyncedText.set(value)
+            }
         }
     }
     // 跳转定位：正文同步完成后再落光标，避免定位到旧文本
@@ -1125,27 +1163,6 @@ private fun ChapterEditor(
         MaterialTheme.colorScheme.onBackground
     } else {
         Color(layout.chapterTitleColorArgb)
-    }
-
-    // Markdown 所见即所得：正文变化后重算样式并写回输入框，正文本身仍是 Markdown 原文。
-    val colorScheme = MaterialTheme.colorScheme
-    val mdPalette = remember(colorScheme) {
-        MdPalette(
-            accent = colorScheme.primary,
-            muted = colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-            codeBackground = colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        )
-    }
-    LaunchedEffect(fieldState, mdPalette) {
-        // 文本和输入法组合态一起监听：组合结束（composition 变 null）时也会补一次，
-        // 这样样式随每次文本变更当帧生效，不再靠延迟等待。
-        snapshotFlow { fieldState.text.toString() to fieldState.composition }
-            .collectLatest { (value, composing) ->
-                if (value.isEmpty()) return@collectLatest
-                // 组合态写样式会打断候选词上屏，此时先跳过，等组合结束那一次立刻补齐。
-                if (composing != null) return@collectLatest
-                MarkdownStyler.applyTo(fieldState, MarkdownStyler.style(value, mdPalette))
-            }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1206,6 +1223,14 @@ private fun ChapterEditor(
                 }
                 BasicTextField(
                     state = fieldState,
+                    // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
+                    // 也不会出现"先一帧纯文本再补样式"的闪烁。
+                    inputTransformation = remember(mdPalette, styleSyncedText) {
+                        InputTransformation {
+                            applyMarkdownStyles(mdPalette)
+                            styleSyncedText.set(asCharSequence().toString())
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(

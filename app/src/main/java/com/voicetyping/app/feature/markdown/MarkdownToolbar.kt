@@ -45,10 +45,12 @@ private val mdToolEntries = listOf(
 )
 
 /**
- * 把一次格式操作直接落到输入框：改写正文 + 恢复选区。
- * 改写后的样式由 MarkdownStyler 在正文变化后自动重算，所以点完立即能看到效果。
+ * 把一次格式操作直接落到输入框：改写正文 + 恢复选区 + 重算样式。
+ *
+ * 三件事必须在同一个 edit 事务里完成，否则文本先提交、样式下一帧再补，点完按钮会先看到一帧纯文本，
+ * 视觉上就是"样式慢半拍、屏幕刷新一下"。
  */
-fun applyMdAction(state: TextFieldState, action: MdAction) {
+fun applyMdAction(state: TextFieldState, action: MdAction, palette: MdPalette) {
     val current = state.text.toString()
     val result = MarkdownEditor.apply(current, state.selection, action)
     val newText = result.text
@@ -59,6 +61,7 @@ fun applyMdAction(state: TextFieldState, action: MdAction) {
     state.edit {
         if (newText != current) replace(0, length, newText)
         selection = newSelection
+        applyMarkdownStyles(palette)
     }
 }
 
@@ -66,6 +69,7 @@ fun applyMdAction(state: TextFieldState, action: MdAction) {
 @Composable
 fun MarkdownToolbar(
     state: TextFieldState,
+    palette: MdPalette,
     modifier: Modifier = Modifier,
 ) {
     val scrollState = rememberScrollState()
@@ -78,7 +82,7 @@ fun MarkdownToolbar(
     ) {
         mdToolEntries.forEach { entry ->
             Surface(
-                onClick = { applyMdAction(state, entry.action) },
+                onClick = { applyMdAction(state, entry.action, palette) },
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {

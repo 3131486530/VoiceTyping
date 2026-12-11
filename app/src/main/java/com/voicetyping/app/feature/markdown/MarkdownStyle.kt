@@ -1,5 +1,6 @@
 package com.voicetyping.app.feature.markdown
 
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
@@ -43,44 +44,9 @@ object MarkdownStyler {
         return MdStyledText(builder.spans, builder.paragraphs)
     }
 
-    /**
-     * 把样式写回输入框。
-     *
-     * 不做"全清再重铺"：那样每输入一个字都会先出现一帧无样式文本，视觉上就是闪一下。
-     * 这里先算出目标样式集合与当前样式的差集，只增删真正变化的片段；
-     * 集合完全一致时直接返回，连一次 edit 都不触发，避免无谓的重排与重绘。
-     * 只改样式不动文本，因此不会触发文本变更回调，也不会移动光标。
-     */
-    fun applyTo(state: TextFieldState, styled: MdStyledText) {
-        state.edit {
-            if (length == 0) return@edit
-            val full = TextRange(0, length)
-
-            val existingSpans = getSpanStyles(full)
-            val wantedSpans = styled.spans
-
-            // getSpanStyles 返回的是 TrackedRange，范围要经 range 取；目标样式是普通 Range。
-            val existingKeys = existingSpans.mapTo(HashSet()) {
-                Triple(it.range.start, it.range.end, it.item)
-            }
-            val wantedKeys = wantedSpans.mapTo(HashSet()) {
-                Triple(it.start, it.end, it.item)
-            }
-            if (existingKeys == wantedKeys && existingSpans.size == wantedSpans.size) {
-                return@edit
-            }
-
-            existingSpans
-                .filter { Triple(it.range.start, it.range.end, it.item) !in wantedKeys }
-                .forEach { removeStyle(it) }
-
-            wantedSpans
-                .filter { Triple(it.start, it.end, it.item) !in existingKeys }
-                .forEach { addStyle(it.item, it.start, it.end) }
-
-            // 段落样式当前不再产生，仍清理历史残留，避免旧版本写入的样式一直留着。
-            getParagraphStyles(full).forEach { removeStyle(it) }
-        }
+    /** 程序化改写正文后的兜底入口：一次事务内重建样式。 */
+    fun applyTo(state: TextFieldState, palette: MdPalette) {
+        state.edit { applyMarkdownStyles(palette) }
     }
 
     private class StyleBuilder(
@@ -382,4 +348,20 @@ fun String.toMarkdownAnnotatedString(palette: MdPalette): AnnotatedString {
         spanStyles = styled.spans,
         paragraphStyles = styled.paragraphs,
     )
+}
+
+/**
+ * 把样式写进一个正在编辑的 TextFieldBuffer。
+ *
+ * 关键点：样式必须和文本改动落在同一个 edit 事务里。分两次事务提交会先渲染出一帧"纯文本"，
+ * 下一帧才补上样式——视觉上就是闪一下、刷新一下，点完格式按钮也要等一个协程调度周期才见效。
+ */
+fun TextFieldBuffer.applyMarkdownStyles(palette: MdPalette) {
+    val full = TextRange(0, length)
+    getSpanStyles(full).forEach { removeStyle(it) }
+    getParagraphStyles(full).forEach { removeStyle(it) }
+    if (length == 0) return
+    val styled = MarkdownStyler.style(asCharSequence().toString(), palette)
+    for (span in styled.spans) addStyle(span.item, span.start, span.end)
+    for (paragraph in styled.paragraphs) addStyle(paragraph.item, paragraph.start, paragraph.end)
 }
