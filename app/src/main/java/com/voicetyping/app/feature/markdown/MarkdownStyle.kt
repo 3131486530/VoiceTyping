@@ -102,6 +102,12 @@ object MarkdownStyler {
             if (to > from) spans.add(AnnotatedString.Range(style, from, to))
         }
 
+        fun paragraph(start: Int, end: Int, style: ParagraphStyle) {
+            val from = start.coerceIn(0, text.length)
+            val to = end.coerceIn(from, text.length)
+            if (to > from) paragraphs.add(AnnotatedString.Range(style, from, to))
+        }
+
         fun walk() {
             var lineStart = 0
             while (lineStart <= text.length) {
