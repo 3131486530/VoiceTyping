@@ -65,8 +65,8 @@ fun SelectionFormatPopup(
     if (!visible) return
     val selection = state.selection
     if (selection.collapsed) return
-    val layout = layoutResult ?: return
-    val textLength = layout.layoutInput.text.length
+    val layout = layoutResult
+    val textLength = layout?.layoutInput?.text?.length ?: state.text.length
     val current = state.currentSelectionSpan(baseFontSizeSp)
     val activeTint = MaterialTheme.colorScheme.primary
     val idleTint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -75,13 +75,24 @@ fun SelectionFormatPopup(
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val anchor = (selection.min).coerceIn(0, textLength - 1)
-    val box = runCatching { layout.getBoundingBox(anchor) }.getOrNull() ?: return
+    val box = layout?.let { runCatching { it.getBoundingBox(anchor) }.getOrNull() }
     val popupHeightPx = with(density) { POPUP_HEIGHT_DP.dp.roundToPx() }
     val popupWidthPx = with(density) { POPUP_ESTIMATED_WIDTH_DP.dp.roundToPx() }
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.roundToPx() }
-    val x = (box.left.roundToInt() - popupWidthPx / 3).coerceIn(0, (screenWidthPx - popupWidthPx).coerceAtLeast(0))
-    val above = (box.top - popupHeightPx - 8).roundToInt()
-    val y = if (above > 0) above else (box.bottom + 8).roundToInt()
+    // 拿不到排版结果时（例如正文刚被整篇替换）退化为屏幕中部的固定位置，功能不降级。
+    val screenHeightPx = with(density) { configuration.screenHeightDp.dp.roundToPx() }
+    val x = if (box != null) {
+        (box.left.roundToInt() - popupWidthPx / 3)
+            .coerceIn(0, (screenWidthPx - popupWidthPx).coerceAtLeast(0))
+    } else {
+        ((screenWidthPx - popupWidthPx) / 2).coerceAtLeast(0)
+    }
+    val y = if (box != null) {
+        val above = (box.top - popupHeightPx - 8).roundToInt()
+        if (above > 0) above else (box.bottom + 8).roundToInt()
+    } else {
+        (screenHeightPx * 0.45f).roundToInt()
+    }
 
     Popup(
         alignment = Alignment.TopStart,

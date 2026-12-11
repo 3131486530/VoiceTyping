@@ -1044,6 +1044,7 @@ private fun ChapterEditor(
     // Markdown 标记已整体移除，回车跳出只认快捷输入栏的标点
     val lineBreakSymbols = remember(pairSymbols) { pairSymbols }
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val handleTextLayout: (TextLayoutResult) -> Unit = { textLayoutResult = it }
     var showFormatBar by remember { mutableStateOf(false) }
 
     // 自动排版放在渲染层：首行缩进、句首放大、高亮都只在显示时生成，
@@ -1171,7 +1172,7 @@ private fun ChapterEditor(
                         }
                     },
                     outputTransformation = outputTransformation,
-                    onTextLayout = { layout -> textLayoutResult = layout },
+                    onTextLayout = handleTextLayout,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(
