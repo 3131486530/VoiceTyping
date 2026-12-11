@@ -16,7 +16,11 @@ const val FIRST_LINE_INDENT = "\u3000\u3000"
 
 private fun isIndentBlank(c: Char): Boolean = c == ' ' || c == '\u3000' || c == '\t'
 
-/** 逐段补段首缩进：空行跳过，段首已有空白的不重复加，避免叠成四字缩进。 */
+/**
+ * 逐段补段首缩进：空行跳过。段首已有的空白（半角空格、单个全角空格、制表符）
+ * 一律规范成恰好两个全角空格——旧逻辑遇到"首字符是空白就跳过"，
+ * 于是首段只要带一个空格就永远补不上缩进，看起来像第一段没缩进。
+ */
 fun String.withFirstLineIndent(): String {
     if (isEmpty()) return this
     val sb = StringBuilder(length + 16)
@@ -24,10 +28,14 @@ fun String.withFirstLineIndent(): String {
     while (true) {
         val nl = indexOf('\n', i)
         val end = if (nl < 0) length else nl
-        if (end > i && !isIndentBlank(this[i]) && !startsWith(FIRST_LINE_INDENT, i)) {
+        var contentStart = i
+        while (contentStart < end && isIndentBlank(this[contentStart])) contentStart++
+        if (contentStart < end) {
             sb.append(FIRST_LINE_INDENT)
+            sb.append(this, contentStart, end)
+        } else {
+            sb.append(this, i, end)
         }
-        sb.append(this, i, end)
         if (nl < 0) break
         sb.append('\n')
         i = nl + 1
@@ -118,6 +126,12 @@ data class AutoStyleConfig(
 /** 句末标点：这些字符之后重新起句，下一个可见字符按句首处理。 */
 private const val SENTENCE_END = "。！？!?；;…"
 
+/** 句首前允许出现的装饰字符：引号、括号、破折号、顿号逗号等。这些字符不该被放大，
+ * 也不能因为它们占住了"句首"位置而让后面的真正文字失去放大。 */
+private const val LEAD_SKIP = "“”\"'‘’「」『』（）()《》〈〉【】[]—-…·、，,：:"
+
+private fun isLeadDecor(c: Char): Boolean = LEAD_SKIP.indexOf(c) >= 0
+
 private const val LEAD_SCALE = 1.24f
 
 /**
@@ -168,23 +182,36 @@ private fun isSpace(char: Char): Boolean = char == ' ' || char == '\u3000' || ch
 
 /** 每句第一个可见字符加粗放大；空白字符不参与，标点本身也不放大。 */
 private fun TextFieldBuffer.applySentenceLead(start: Int, end: Int, size: TextUnit) {
+    val heads = ArrayList<Int>(4)
     var index = start
     var atSentenceStart = true
     while (index < end) {
         val char = charAt(index)
+        // 句首位置上的空白和引号/括号之类装饰字符直接跨过，继续找这句真正的第一个字：
+        // 否则放大落在看不见的引号上，看起来就像"只有第一句生效"。
+        if (atSentenceStart && (isSpace(char) || isLeadDecor(char))) {
+            if (SENTENCE_END.indexOf(char) >= 0) atSentenceStart = true
+            index++
+            continue
+        }
         if (isSpace(char)) {
             index++
             continue
         }
         if (atSentenceStart) {
-            addStyle(
-                spanStyle = SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = size),
-                range = TextRange(index, index + 1),
-                expandPolicy = ExpandPolicy.InsideOnly,
-            )
+            heads.add(index)
             atSentenceStart = false
         }
         if (SENTENCE_END.indexOf(char) >= 0) atSentenceStart = true
         index++
+    }
+    // 每句的句首都收齐后再统一落样式，从后往前插入：区间表每次插入都会重排，
+    // 倒序不会让已插入的区间失效；先前边插边算容易只保住最靠前的那个。
+    for (head in heads.asReversed()) {
+        addStyle(
+            spanStyle = SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = size),
+            range = TextRange(head, head + 1),
+            expandPolicy = ExpandPolicy.InsideOnly,
+        )
     }
 }
