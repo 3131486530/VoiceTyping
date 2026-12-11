@@ -98,6 +98,7 @@ import com.voicetyping.app.data.countWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import com.voicetyping.app.feature.markdown.applyMarkdownStyles
+import com.voicetyping.app.feature.markdown.MarkdownStyler
 import com.voicetyping.app.feature.markdown.MarkdownToolbar
 import com.voicetyping.app.feature.markdown.MdPalette
 import com.voicetyping.app.feature.markdown.MdTextTint
@@ -211,20 +212,30 @@ fun WriterScreen(
     val editorText = fieldState.text.toString()
     val highlightGroups = remember(highlightConfig, dialogueHighlight, dialogueColorHex) {
         buildList<HighlightGroup> {
-            if (dialogueHighlight) add(HighlightConfig.dialogueGroup(dialogueColorHex))
+            // 命中区间"先出现的分组优先"（重叠部分直接丢弃），自定义词库更具体，
+            // 因此排在对话高亮之前，避免整段对话把用户自己标的关键词吃掉。
             if (highlightConfig.enabled) addAll(highlightConfig.groups)
+            if (dialogueHighlight) add(HighlightConfig.dialogueGroup(dialogueColorHex))
         }
     }
     // 高亮以文字颜色呈现：着色区间在样式写入的同一个事务里按当前正文重算，
     // 不再单独画背景块，避免文字与底层色块错位。
     val mdTintProvider: (String) -> List<MdTextTint> = remember(highlightGroups) {
+        var cachedText: String? = null
+        var cachedTints: List<MdTextTint> = emptyList()
         { source ->
-            if (source.isEmpty() || highlightGroups.isEmpty() || source.length > HIGHLIGHT_TINT_MAX_LENGTH) {
+            if (source.isEmpty() || highlightGroups.isEmpty() || source.length > MarkdownStyler.MAX_STYLED_LENGTH) {
                 emptyList()
+            } else if (source == cachedText) {
+                // 输入事务与兜底监听常常对同一份正文各算一次，命中缓存直接复用，避免重复跑全篇正则
+                cachedTints
             } else {
-                HighlightMatcher.findRanges(source, highlightGroups).map { range ->
+                val tints = HighlightMatcher.findRanges(source, highlightGroups).map { range ->
                     MdTextTint(range.start, range.end, parseHighlightColor(range.colorHex))
                 }
+                cachedText = source
+                cachedTints = tints
+                tints
             }
         }
     }
@@ -1039,9 +1050,6 @@ private fun ChapterRow(
     }
 }
 
-/** 超过该长度不再做高亮着色：整篇正则匹配放进输入事务会拖慢打字。 */
-private const val HIGHLIGHT_TINT_MAX_LENGTH = 30000
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChapterEditor(
@@ -1073,6 +1081,8 @@ private fun ChapterEditor(
     val indentUnit = remember(layout.firstLineIndentEnabled, fontSizeSp) {
         if (layout.firstLineIndentEnabled) (fontSizeSp * 2f).sp else null
     }
+    // 回车跳出同时认快捷输入栏的标点与 Markdown 的成对标记（`**`、`~~`、`` ` `` 等）
+    val lineBreakSymbols = remember(pairSymbols) { pairSymbols + markdownPairSymbols }
 
     LaunchedEffect(text, mdPalette) {
         if (fieldState.text.toString() != text) {
@@ -1182,11 +1192,11 @@ private fun ChapterEditor(
                     state = fieldState,
                     // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
                     // 也不会出现"先一帧纯文本再补样式"的闪烁。
-                    inputTransformation = remember(mdPalette, tintProvider, pairSymbols, styleSyncedText, leadStyle, indentUnit, layout.pairJumpEnabled) {
+                    inputTransformation = remember(mdPalette, tintProvider, lineBreakSymbols, styleSyncedText, leadStyle, indentUnit, layout.pairJumpEnabled) {
                         InputTransformation {
                             // 回车先按"跳出符号对 / 有序列表接序"处理，再按最终正文重算样式，
                             // 三件事都在同一个事务里，不会先闪一帧纯文本。
-                            applySmartLineBreak(styleSyncedText.get(), pairSymbols, layout.pairJumpEnabled)
+                            applySmartLineBreak(styleSyncedText.get(), lineBreakSymbols, layout.pairJumpEnabled)
                             val currentText = asCharSequence().toString()
                             applyMarkdownStyles(mdPalette, tintProvider(currentText), leadStyle, indentUnit)
                             styleSyncedText.set(currentText)

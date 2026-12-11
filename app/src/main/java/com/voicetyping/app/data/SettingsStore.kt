@@ -191,9 +191,9 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_HIGHLIGHT_CONFIG, value).apply()
         }
 
-    /** 是否启用对话高亮（自动匹配成对引号内的对话） */
+    /** 是否启用对话高亮（自动匹配成对引号内的对话）。默认开启，用户仍可在面板里关掉。 */
     var dialogueHighlightEnabled: Boolean
-        get() = prefs.getBoolean(KEY_DIALOGUE_HIGHLIGHT, false)
+        get() = prefs.getBoolean(KEY_DIALOGUE_HIGHLIGHT, true)
         set(value) {
             prefs.edit().putBoolean(KEY_DIALOGUE_HIGHLIGHT, value).apply()
         }

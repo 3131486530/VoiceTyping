@@ -68,8 +68,8 @@ fun sentenceLeadStyle(enabled: Boolean, fontSizeSp: Float): SpanStyle? {
  */
 object MarkdownStyler {
 
-    /** 超长章节不做逐字符解析，避免输入时掉帧。 */
-    private const val MAX_STYLED_LENGTH = 60000
+    /** 超长章节不做逐字符解析，避免输入时掉帧。高亮着色复用同一上限，保证两者的降级时机一致。 */
+    const val MAX_STYLED_LENGTH = 60000
 
     fun style(
         text: String,
@@ -83,13 +83,39 @@ object MarkdownStyler {
         builder.walk()
         if (tints.isEmpty()) return MdStyledText(builder.spans, builder.paragraphs)
         val spans = builder.spans.toMutableList()
+        val markers = builder.sortedMarkerRanges()
         for (tint in tints) {
             val start = tint.start.coerceIn(0, text.length)
             val end = tint.end.coerceIn(start, text.length)
             if (end <= start) continue
-            spans += AnnotatedString.Range(SpanStyle(color = tint.color), start, end)
+            appendTint(spans, start, end, tint.color, markers)
         }
         return MdStyledText(spans, builder.paragraphs)
+    }
+
+    /**
+     * 追加一段高亮着色，但跳过 Markdown 标记符号所占的字符。
+     *
+     * 高亮 span 追加在 Markdown 样式之后、优先级更高；若不避让，`**对话**` 里的星号会从
+     * 淡化灰变成高亮色，看上去就像高亮把 Markdown 渲染改坏了。标记区间已按起点升序。
+     */
+    private fun appendTint(
+        spans: MutableList<AnnotatedString.Range<SpanStyle>>,
+        start: Int,
+        end: Int,
+        color: Color,
+        markers: List<IntRange>,
+    ) {
+        val tint = SpanStyle(color = color)
+        var cursor = start
+        for (marker in markers) {
+            if (marker.last < cursor) continue
+            if (marker.first >= end) break
+            if (marker.first > cursor) spans += AnnotatedString.Range(tint, cursor, marker.first)
+            cursor = marker.last + 1
+            if (cursor >= end) return
+        }
+        if (cursor < end) spans += AnnotatedString.Range(tint, cursor, end)
     }
 
     /** 程序化改写正文后的兜底入口：一次事务内重建样式。 */
@@ -122,10 +148,28 @@ object MarkdownStyler {
 
         private var openFence: String? = null
 
+        /** 已写入的标记符号区间（`**`、`#`、`-` 等），高亮着色时避让这些字符。 */
+        private val markerRanges = mutableListOf<IntRange>()
+        private var markersSorted = true
+
+        /** 标记区间按文档顺序产生，只有少数情况会乱序，需要时再排一次。 */
+        fun sortedMarkerRanges(): List<IntRange> {
+            if (!markersSorted) {
+                markerRanges.sortBy { it.first }
+                markersSorted = true
+            }
+            return markerRanges
+        }
+
         fun span(start: Int, end: Int, style: SpanStyle) {
             val from = start.coerceIn(0, text.length)
             val to = end.coerceIn(from, text.length)
-            if (to > from) spans.add(AnnotatedString.Range(style, from, to))
+            if (to <= from) return
+            spans.add(AnnotatedString.Range(style, from, to))
+            if (style === markerStyle) {
+                if (markerRanges.isNotEmpty() && from < markerRanges.last().first) markersSorted = false
+                markerRanges.add(from until to)
+            }
         }
 
         fun paragraph(start: Int, end: Int, style: ParagraphStyle) {

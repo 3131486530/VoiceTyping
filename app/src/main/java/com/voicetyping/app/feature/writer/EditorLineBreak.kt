@@ -6,67 +6,41 @@ import androidx.compose.ui.text.TextRange
 /** 有序列表行前缀：缩进 + 序号 + 分隔符 + 空白 + 正文。 */
 private val orderedLineRegex = Regex("^(\\s*)(\\d{1,9})([.)])(\\s+)(.*)$")
 
-/**
- * 回车增强：在输入事务里接管软键盘提交的换行符。
+/** Markdown 的成对标记，与快捷输入栏的标点共用同一套回车跳出逻辑。
  *
- * 处理两件事：
- * 1. 成对符号中间按回车 → 不换行，光标直接跳到右符号右侧（"跳出"引号、括号）；
- * 2. 有序列表行内按回车 → 新行自动接续序号（空项回车则退出列表）。
- *
- * 其余情况返回 false，交回输入框默认的换行行为。
- *
- * @param before 本次输入前的正文，用于定位刚刚插入的换行符位置
- * @param symbols 快捷输入的成对符号，用于识别光标两侧的符号对
- * @param pairJump 成对符号跳出开关，关闭后回车一律按普通换行处理
+ * 顺序只影响可读性：匹配时统一按符号长度从长到短尝试，`**` 永远先于 `*`。
+ * 单字符标记（`*`、`_`）另加同族边界校验，避免把 `**粗体**` 里的单星当成斜体开符号。
  */
-internal fun TextFieldBuffer.applySmartLineBreak(
-    before: String,
-    symbols: List<PunctuationSymbol>,
-    pairJump: Boolean = true,
-): Boolean {
+internal val markdownPairSymbols: List<PunctuationSymbol> = listOf(
+    PunctuationSymbol("**", closing = "**"),
+    PunctuationSymbol("__", closing = "__"),
+    PunctuationSymbol("~~", closing = "~~"),
+    PunctuationSymbol("`", closing = "`"),
+    PunctuationSymbol("*", closing = "*"),
+    PunctuationSymbol("_", closing = "_"),
+    PunctuationSymbol("[", closing = "]"),
+)
+
+/** 回车增强：在输入事务里接管软键盘提交的换行符。处理两件事：
+ * 1. 成对符号（引号、括号、Markdown 标记）中间按回车 → 不换行，光标直接跳到右符号右侧；
+ * 2. 有序列表行内按回车 → 新行自动接续序号（空项回车则退出列表）。
+ * 其余情况返回 false，交回输入框默认的换行行为。
+ */
+internal fun TextFieldBuffer.applySmartLineBreak(before: String, symbols: List<PunctuationSymbol>, pairJump: Boolean = true): Boolean {
     val after = asCharSequence().toString()
     if (after.length != before.length + 1) return false
-
-    var head = 0
-    while (head < before.length && before[head] == after[head]) head++
-    var tail = 0
-    while (tail < before.length - head &&
-        before[before.length - 1 - tail] == after[after.length - 1 - tail]
-    ) {
-        tail++
-    }
-    val insertedStart = head
-    val insertedEnd = after.length - tail
-    if (insertedEnd - insertedStart != 1) return false
-    if (after[insertedStart] != '\n') return false
-
+    var head = 0; while(head < before.length && before[head] == after[head]) head++
+    var tail = 0; while(tail < before.length - head && before[before.length - 1 - tail] == after[after.length - 1 - tail]) { tail++ }
+    val insertedStart = head; val insertedEnd = after.length - tail
+    if (insertedEnd - insertedStart != 1 || after[insertedStart] != '\n') return false
     val breakAt = insertedStart
-
-    // 1) 成对符号跳出：回车不落进符号里，直接把光标挪到右符号之后。
-    //    符号中间夹着内容时同样能跳出，否则在引号里写完一句再回车就会卡在符号内。
     val jump = if (pairJump) pairJumpTarget(before, breakAt, symbols) else null
-    if (jump != null) {
-        replace(breakAt, breakAt + 1, "")
-        selection = TextRange(jump.coerceAtMost(length))
-        return true
-    }
-
-    // 2) 有序列表接续：沿用当前行的缩进与分隔符，序号加一。
+    if (jump != null) { replace(breakAt, breakAt + 1, ""); selection = TextRange(jump.coerceAtMost(length)); return true }
     val lineStart = if (breakAt == 0) 0 else before.lastIndexOf('\n', breakAt - 1) + 1
     val lineText = before.substring(lineStart, breakAt)
     val match = orderedLineRegex.matchEntire(lineText) ?: return false
-    val indent = match.groupValues[1]
-    val delimiter = match.groupValues[3]
-    val gap = match.groupValues[4]
-    val content = match.groupValues[5]
-
-    if (content.isBlank()) {
-        // 空列表项再回车：去掉前缀退出列表，只留下换行，避免序号无限叠加。
-        replace(lineStart, breakAt, "")
-        selection = TextRange((lineStart + 1).coerceAtMost(length))
-        return true
-    }
-
+    val indent = match.groupValues[1]; val delimiter = match.groupValues[3]; val gap = match.groupValues[4]; val content = match.groupValues[5]
+    if (content.isBlank()) { replace(lineStart, breakAt, ""); selection = TextRange((lineStart + 1).coerceAtMost(length)); return true }
     val next = (match.groupValues[2].toLongOrNull() ?: return false) + 1L
     val inserted = "\n" + indent + next + delimiter + gap
     replace(breakAt, breakAt + 1, inserted)
@@ -74,36 +48,40 @@ internal fun TextFieldBuffer.applySmartLineBreak(
     return true
 }
 
-/**
- * 计算回车后光标该跳到哪；不需要跳出时返回 null。
+/** 计算回车后光标该跳到哪；不需要跳出时返回 null。
  *
- * 只要光标位于某对符号内部就算命中，中间夹着自己刚写的正文也一样，
- * 这样才能在引号、括号里写完一句后正常退出。同时要求区间内不跨换行、
- * 不出现反向符号，避免把跨段落的引号误判成一对，回车时把光标弹到很远的地方。
+ * 只要光标位于某对符号内部就算命中，中间夹着自己刚写的正文也一样，这样才能在引号、括号、
+ * 加粗里写完一句后正常退出。长标记优先匹配，防止 `**` 被单字符 `*` 抢先拆开。
  */
-private fun pairJumpTarget(
-    text: String,
-    caret: Int,
-    symbols: List<PunctuationSymbol>,
-): Int? {
+private fun pairJumpTarget(text: String, caret: Int, symbols: List<PunctuationSymbol>): Int? {
     if (caret <= 0 || caret > text.length) return null
-    for (symbol in symbols) {
-        val close = symbol.closing ?: continue
+    val ordered = symbols.filter { !it.symbol.isEmpty() && !it.closing.isNullOrEmpty() }
+        .sortedByDescending { it.symbol.length }
+    for (symbol in ordered) {
         val open = symbol.symbol
-        if (open.isEmpty() || close.isEmpty()) continue
-
+        val close = symbol.closing ?: continue
         val openStart = text.lastIndexOf(open, caret - 1)
         if (openStart < 0) continue
         val openEnd = openStart + open.length
         if (openEnd > caret) continue
+        // 单字符开符号若紧贴同类字符，说明它属于更长的标记（如 `**` 的第一个星），不参与配对
+        if (open.length == 1 && hasSameNeighbor(text, openStart, open[0])) continue
         val inside = text.substring(openEnd, caret)
         if ('\n' in inside || close in inside) continue
-
         val closeStart = text.indexOf(close, caret)
         if (closeStart < 0) continue
         val tail = text.substring(caret, closeStart)
         if ('\n' in tail || open in tail) continue
+        // 单字符闭符号同理：紧贴同类字符时属于更长的标记，继续向后找真正的闭符号
+        if (close.length == 1 && hasSameNeighbor(text, closeStart, close[0])) continue
         return closeStart + close.length
     }
     return null
+}
+
+/** 指定位置左右是否紧邻同一字符，用来识别"这个符号其实是双符号的一半"。 */
+private fun hasSameNeighbor(text: String, index: Int, ch: Char): Boolean {
+    val before = if (index > 0) text[index - 1] else null
+    val after = if (index + 1 < text.length) text[index + 1] else null
+    return before == ch || after == ch
 }
