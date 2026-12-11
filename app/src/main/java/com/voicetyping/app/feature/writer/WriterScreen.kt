@@ -218,7 +218,7 @@ fun WriterScreen(
     // 不再单独画背景块，避免文字与底层色块错位。
     val mdTintProvider: (String) -> List<MdTextTint> = remember(highlightGroups) {
         { source ->
-            if (source.isEmpty() || highlightGroups.isEmpty()) {
+            if (source.isEmpty() || highlightGroups.isEmpty() || source.length > HIGHLIGHT_TINT_MAX_LENGTH) {
                 emptyList()
             } else {
                 HighlightMatcher.findRanges(source, highlightGroups).map { range ->
@@ -1028,6 +1028,9 @@ private fun ChapterRow(
         }
     }
 }
+
+/** 超过该长度不再做高亮着色：整篇正则匹配放进输入事务会拖慢打字。 */
+private const val HIGHLIGHT_TINT_MAX_LENGTH = 30000
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
