@@ -97,12 +97,13 @@ import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import com.voicetyping.app.feature.markdown.applyMarkdownStyles
-import com.voicetyping.app.feature.markdown.MarkdownStyler
-import com.voicetyping.app.feature.markdown.MarkdownToolbar
-import com.voicetyping.app.feature.markdown.MdPalette
-import com.voicetyping.app.feature.markdown.MdTextTint
-import com.voicetyping.app.feature.markdown.sentenceLeadStyle
+import com.voicetyping.app.data.RichBody
+import com.voicetyping.app.feature.richtext.AutoStyleConfig
+import com.voicetyping.app.feature.richtext.SelectionFormatPopup
+import com.voicetyping.app.feature.richtext.TextTint
+import com.voicetyping.app.feature.richtext.autoOutputTransformation
+import com.voicetyping.app.feature.richtext.collectRichBody
+import com.voicetyping.app.feature.richtext.restoreRichBody
 import com.voicetyping.app.feature.namegen.NameGenSheet
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -113,6 +114,9 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.text.TextRange
 import java.util.concurrent.atomic.AtomicReference
+
+/** 正文超过这个长度就不再跑高亮正则，避免超大章节拖慢输入。 */
+private const val MAX_TINT_LENGTH = 200_000
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,6 +132,7 @@ fun WriterScreen(
     val chapters by viewModel.chapters.collectAsStateWithLifecycle()
     val currentChapterId by viewModel.currentChapterId.collectAsStateWithLifecycle()
     val text by viewModel.text.collectAsStateWithLifecycle()
+    val richBody by viewModel.richBody.collectAsStateWithLifecycle()
     val saveState by viewModel.saveState.collectAsStateWithLifecycle()
     val bookTitle by viewModel.bookTitle.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
@@ -178,15 +183,6 @@ fun WriterScreen(
 
     val fieldState = rememberTextFieldState()
 
-    // Markdown 实时渲染配色；程序化改写正文时要把样式和文本放进同一个事务提交。
-    val mdColorScheme = MaterialTheme.colorScheme
-    val mdPalette = remember(mdColorScheme) {
-        MdPalette(
-            accent = mdColorScheme.primary,
-            muted = mdColorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-            codeBackground = mdColorScheme.surfaceVariant.copy(alpha = 0.65f),
-        )
-    }
     var showFind by remember { mutableStateOf(false) }
     var showReplace by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
@@ -218,35 +214,16 @@ fun WriterScreen(
             if (dialogueHighlight) add(HighlightConfig.dialogueGroup(dialogueColorHex))
         }
     }
-    // 高亮以文字颜色呈现：着色区间在样式写入的同一个事务里按当前正文重算，
-    // 不再单独画背景块，避免文字与底层色块错位。
-    val mdTintProvider: (String) -> List<MdTextTint> = remember(highlightGroups) {
-        object : (String) -> List<MdTextTint> {
-            private var cachedText: String? = null
-            private var cachedTints: List<MdTextTint> = emptyList()
-
-            override fun invoke(source: String): List<MdTextTint> {
-                if (source.isEmpty() || highlightGroups.isEmpty() || source.length > MarkdownStyler.MAX_STYLED_LENGTH) {
-                    return emptyList()
-                }
-                // 输入事务与兜底监听常常对同一份正文各算一次，命中缓存直接复用，避免重复跑全篇正则
-                if (source == cachedText) return cachedTints
-                val tints = HighlightMatcher.findRanges(source, highlightGroups).map { range ->
-                    MdTextTint(range.start, range.end, parseHighlightColor(range.colorHex))
-                }
-                cachedText = source
-                cachedTints = tints
-                return tints
+    // 高亮以文字颜色呈现：区间按当前正文重算后交给渲染层，不写进 TextFieldState，
+    // 因此删改文字不会残留错位的着色区间。
+    val editorTints: List<TextTint> = remember(editorText, highlightGroups) {
+        if (editorText.isEmpty() || highlightGroups.isEmpty() || editorText.length > MAX_TINT_LENGTH) {
+            emptyList()
+        } else {
+            HighlightMatcher.findRanges(editorText, highlightGroups).map { range ->
+                TextTint(range.start, range.end, parseHighlightColor(range.colorHex))
             }
         }
-    }
-    // 句子首字加粗放大：开关关闭时为 null，样式层整段跳过，不产生额外 span
-    val mdLeadStyle = remember(layout.sentenceLeadEnabled, fontSizeSp) {
-        sentenceLeadStyle(layout.sentenceLeadEnabled, fontSizeSp)
-    }
-    // 首行缩进两个字符宽，关闭时为 null；用段落样式实现，正文不留空格
-    val mdIndentUnit = remember(layout.firstLineIndentEnabled, fontSizeSp) {
-        if (layout.firstLineIndentEnabled) (fontSizeSp * 2f).sp else null
     }
     val matches = remember(editorText, findQuery, caseSensitive) {
         findMatches(editorText, findQuery, caseSensitive)
@@ -355,7 +332,6 @@ fun WriterScreen(
         fieldState.edit {
             replace(0, length, output.text)
             selection = TextRange(output.cursorOffset.coerceIn(0, output.text.length))
-            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle, mdIndentUnit)
         }
         localMessage = "已按规则整理段落"
     }
@@ -370,7 +346,6 @@ fun WriterScreen(
             val end = selection.end.coerceIn(start, length)
             replace(start, end, raw)
             selection = TextRange((start + caretOffset).coerceIn(start, start + raw.length))
-            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle, mdIndentUnit)
         }
     }
 
@@ -561,7 +536,6 @@ fun WriterScreen(
                             fieldState.edit {
                                 replace(range.first, range.last + 1, replaceQuery)
                                 selection = TextRange(range.first + replaceQuery.length)
-                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle, mdIndentUnit)
                             }
                         }
                     },
@@ -571,7 +545,6 @@ fun WriterScreen(
                                 for (range in matches.asReversed()) {
                                     replace(range.first, range.last + 1, replaceQuery)
                                 }
-                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle, mdIndentUnit)
                             }
                             matchIndex = 0
                         }
@@ -607,14 +580,14 @@ fun WriterScreen(
                 else -> ChapterEditor(
                     fieldState = fieldState,
                     text = text,
-                    onTextChange = viewModel::onTextChange,
+                    richBody = richBody,
+                    onBodyChange = viewModel::onBodyChange,
                     placeholder = "在这里开始写《${currentChapter.title}》…",
                     chapterTitle = currentChapter.title,
                     fontSizeSp = fontSizeSp,
                     lineHeightScale = lineHeightScale,
                     layout = layout,
-                    mdPalette = mdPalette,
-                    tintProvider = mdTintProvider,
+                    tints = editorTints,
                     pairSymbols = quickSymbols,
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
@@ -636,13 +609,6 @@ fun WriterScreen(
             }
             }
             if (currentChapter != null) {
-                MarkdownToolbar(
-                    state = fieldState,
-                    palette = mdPalette,
-                    modifier = Modifier.fillMaxWidth(),
-                    tintProvider = mdTintProvider,
-                    leadStyle = mdLeadStyle,
-                )
             }
             if (layout.quickInputVisible) {
                 QuickInputBar(
@@ -1056,14 +1022,14 @@ private fun ChapterRow(
 private fun ChapterEditor(
     fieldState: TextFieldState,
     text: String,
-    onTextChange: (String) -> Unit,
+    richBody: RichBody,
+    onBodyChange: (RichBody) -> Unit,
     placeholder: String,
     chapterTitle: String,
     fontSizeSp: Float,
     lineHeightScale: Float,
     layout: LayoutOptions,
-    mdPalette: MdPalette,
-    tintProvider: (String) -> List<MdTextTint> = { emptyList() },
+    tints: List<TextTint> = emptyList(),
     pairSymbols: List<PunctuationSymbol> = emptyList(),
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
@@ -1072,52 +1038,49 @@ private fun ChapterEditor(
 ) {
     val scrollState = rememberScrollState()
     var lastReported by remember { mutableStateOf(text) }
-    // 记录最近一次已同步样式的正文，用来判断兜底监听是否需要重算。
-    val styleSyncedText = remember { AtomicReference("") }
-    // 句子首字加粗放大：开关关闭时为 null，样式层整段跳过
-    val leadStyle = remember(layout.sentenceLeadEnabled, fontSizeSp) {
-        sentenceLeadStyle(layout.sentenceLeadEnabled, fontSizeSp)
-    }
-    // 首行缩进两个字符宽，关闭时为 null；走段落样式，正文里不会真的插入空格
-    val indentUnit = remember(layout.firstLineIndentEnabled, fontSizeSp) {
-        if (layout.firstLineIndentEnabled) (fontSizeSp * 2f).sp else null
-    }
-    // 回车跳出同时认快捷输入栏的标点与 Markdown 的成对标记（`**`、`~~`、`` ` `` 等）
-    val lineBreakSymbols = remember(pairSymbols) { pairSymbols + markdownPairSymbols }
+    // 输入事务要判断回车是否落在符号对中间，需要"变更前正文"；由事务自身维护即可。
+    val previousText = remember { AtomicReference(fieldState.text.toString()) }
+    // Markdown 标记已整体移除，回车跳出只认快捷输入栏的标点
+    val lineBreakSymbols = remember(pairSymbols) { pairSymbols }
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var showFormatBar by remember { mutableStateOf(false) }
 
-    LaunchedEffect(text, mdPalette) {
+    // 自动排版放在渲染层：首行缩进、句首放大、高亮都只在显示时生成，
+    // 既不进 TextFieldState（退格删不掉缩进），也不落盘（换设备重算即可）。
+    val autoStyle = remember(fontSizeSp, layout.firstLineIndentEnabled, layout.sentenceLeadEnabled, tints) {
+        AutoStyleConfig(
+            fontSizeSp = fontSizeSp,
+            indentEnabled = layout.firstLineIndentEnabled,
+            leadEnabled = layout.sentenceLeadEnabled,
+            tints = tints,
+        )
+    }
+    val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }
+
+    // 选区出现就浮出格式条，收起自动隐藏
+    LaunchedEffect(fieldState) {
+        snapshotFlow { fieldState.selection }.collect { selection ->
+            showFormatBar = !selection.collapsed
+        }
+    }
+
+    // 切章 / 导入：整章连同样式一起恢复，正文与样式在同一个 edit 事务里提交
+    LaunchedEffect(richBody) {
+        val current = fieldState.text.toString()
+        if (current == richBody.text) return@LaunchedEffect
+        if (isLocalEditContinuation(current, richBody.text)) return@LaunchedEffect
+        lastReported = richBody.text
+        fieldState.restoreRichBody(richBody, fontSizeSp)
+        previousText.set(richBody.text)
+    }
+    // 外部改写（段落整理、查找替换）：旧样式区间已对不上新正文，直接退回纯文本
+    LaunchedEffect(text) {
         val current = fieldState.text.toString()
         if (current == text) return@LaunchedEffect
-        // 只有"外部改写"才整体替换正文：切章、导入、段落整理等。编辑器自己上报的文本会被
-        // onTextChange 写回 text，若这里再替换一次，快速输入时会覆盖刚敲入的字并把光标丢到
-        // 文末，表现成回车或输入后突然跳到下面某一行（文末）并带出缩进。
         if (isLocalEditContinuation(current, text)) return@LaunchedEffect
         lastReported = text
-        fieldState.edit {
-            replace(0, length, text)
-            // 不强制把光标移到文末，越界时按新长度收敛
-            selection = TextRange(selection.start.coerceIn(0, text.length), selection.end.coerceIn(0, text.length))
-            applyMarkdownStyles(mdPalette, tintProvider(text), leadStyle, indentUnit)
-        }
-        styleSyncedText.set(text)
-    }
-    // 高亮配置（对话高亮、自定义词库与颜色）变化时，正文没动但着色要跟着变。
-    LaunchedEffect(tintProvider, mdPalette, leadStyle, indentUnit) {
-        if (fieldState.text.isNotEmpty()) {
-            fieldState.edit {
-                applyMarkdownStyles(mdPalette, tintProvider(asCharSequence().toString()), leadStyle, indentUnit)
-            }
-        }
-    }
-    // 兜底：常规输入走 InputTransformation 已同步样式，这里只处理自动替换这类内部改写，
-    // 已同步过的正文直接跳过，不会在每次输入后再重建一遍样式。
-    LaunchedEffect(fieldState, mdPalette) {
-        snapshotFlow { fieldState.text.toString() }.collect { value ->
-            if (value != styleSyncedText.get()) {
-                fieldState.edit { applyMarkdownStyles(mdPalette, tintProvider(value), leadStyle, indentUnit) }
-                styleSyncedText.set(value)
-            }
-        }
+        fieldState.restoreRichBody(RichBody(text), fontSizeSp)
+        previousText.set(text)
     }
     // 跳转定位：正文同步完成后再落光标，避免定位到旧文本
     LaunchedEffect(caretTarget, text) {
@@ -1139,9 +1102,10 @@ private fun ChapterEditor(
                 latest = fieldState.text.toString()
             }
             previous = latest
+            previousText.set(latest)
             if (latest != lastReported) {
                 lastReported = latest
-                onTextChange(latest)
+                onBodyChange(fieldState.collectRichBody(fontSizeSp))
             }
         }
     }
@@ -1197,16 +1161,16 @@ private fun ChapterEditor(
                     state = fieldState,
                     // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
                     // 也不会出现"先一帧纯文本再补样式"的闪烁。
-                    inputTransformation = remember(mdPalette, tintProvider, lineBreakSymbols, styleSyncedText, leadStyle, indentUnit, layout.pairJumpEnabled) {
+                    inputTransformation = remember(lineBreakSymbols, layout.pairJumpEnabled) {
                         InputTransformation {
-                            // 回车先按"跳出符号对 / 有序列表接序"处理，再按最终正文重算样式，
-                            // 三件事都在同一个事务里，不会先闪一帧纯文本。
-                            applySmartLineBreak(styleSyncedText.get(), lineBreakSymbols, layout.pairJumpEnabled)
-                            val currentText = asCharSequence().toString()
-                            applyMarkdownStyles(mdPalette, tintProvider(currentText), leadStyle, indentUnit)
-                            styleSyncedText.set(currentText)
+                            // 回车先按"跳出符号对 / 有序列表接序"处理；样式由渲染层生成，
+                            // 这里不再重建 span，输入事务保持轻量。
+                            applySmartLineBreak(previousText.get(), lineBreakSymbols, layout.pairJumpEnabled)
+                            previousText.set(asCharSequence().toString())
                         }
                     },
+                    outputTransformation = outputTransformation,
+                    onTextLayout = { textLayoutResult = it },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(
@@ -1228,6 +1192,14 @@ private fun ChapterEditor(
                         }
                         innerTextField()
                     },
+                )
+
+                SelectionFormatPopup(
+                    state = fieldState,
+                    layoutResult = textLayoutResult,
+                    baseFontSizeSp = fontSizeSp,
+                    visible = showFormatBar,
+                    onDismiss = { showFormatBar = false },
                 )
 
                 if (scrollState.maxValue > 0 &&

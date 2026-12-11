@@ -6,21 +6,6 @@ import androidx.compose.ui.text.TextRange
 /** 有序列表行前缀：缩进 + 序号 + 分隔符 + 空白 + 正文。 */
 private val orderedLineRegex = Regex("^(\\s*)(\\d{1,9})([.)])(\\s+)(.*)$")
 
-/** Markdown 的成对标记，与快捷输入栏的标点共用同一套回车跳出逻辑。
- *
- * 顺序只影响可读性：匹配时统一按符号长度从长到短尝试，`**` 永远先于 `*`。
- * 单字符标记（`*`、`_`）另加同族边界校验，避免把 `**粗体**` 里的单星当成斜体开符号。
- */
-internal val markdownPairSymbols: List<PunctuationSymbol> = listOf(
-    PunctuationSymbol("**", closing = "**"),
-    PunctuationSymbol("__", closing = "__"),
-    PunctuationSymbol("~~", closing = "~~"),
-    PunctuationSymbol("`", closing = "`"),
-    PunctuationSymbol("*", closing = "*"),
-    PunctuationSymbol("_", closing = "_"),
-    PunctuationSymbol("[", closing = "]"),
-)
-
 /** 回车增强：在输入事务里接管软键盘提交的换行符。处理两件事：
  * 1. 成对符号（引号、括号、Markdown 标记）中间按回车 → 不换行，光标直接跳到右符号右侧；
  * 2. 有序列表行内按回车 → 新行自动接续序号（空项回车则退出列表）。

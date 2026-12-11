@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.voicetyping.app.data.BookStore
 import com.voicetyping.app.data.ChapterMeta
 import com.voicetyping.app.data.ChapterWordCountStore
+import com.voicetyping.app.data.RichBody
 import com.voicetyping.app.data.WritingStatsStore
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
@@ -43,6 +44,10 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
 
     private val _text = MutableStateFlow("")
     val text: StateFlow<String> = _text.asStateFlow()
+
+    /** 当前章节的富文本快照（正文 + 用户样式），保存与切章都以它为准。 */
+    private val _richBody = MutableStateFlow(RichBody(""))
+    val richBody: StateFlow<RichBody> = _richBody.asStateFlow()
 
     private val _saveState = MutableStateFlow(SaveState.SAVED)
     val saveState: StateFlow<SaveState> = _saveState.asStateFlow()
@@ -94,19 +99,26 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
                 // 切章前把旧章节的最终内容落盘
                 savePending()
             }
-            val content = normalizeBody(runCatching { store.readContent(bookId, chapterId) }.getOrDefault(""))
+            val loaded = runCatching { store.readRichBody(bookId, chapterId) }
+                .getOrDefault(RichBody(""))
+            val content = normalizeBody(loaded.text)
+            // 正文归一化改过字符就得丢弃样式区间，宁可退化纯文本也不能错位。
+            val body = if (content == loaded.text) loaded else RichBody(content)
             lastSavedText = content
             _text.value = content
+            _richBody.value = body
             _currentChapterId.value = chapterId
             _saveState.value = SaveState.SAVED
         }
     }
 
-    fun onTextChange(value: String) {
+    /** 正文与样式一起提交；只改样式（加粗、改色）也会触发自动保存。 */
+    fun onBodyChange(body: RichBody) {
         val previous = _text.value
-        _text.value = value
-        trackTyping(previous, value)
-        if (value == lastSavedText) {
+        _text.value = body.text
+        _richBody.value = body
+        trackTyping(previous, body.text)
+        if (body.text == lastSavedText && body.spans == lastSavedSpans) {
             _saveState.value = SaveState.SAVED
             return
         }
@@ -114,7 +126,7 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(AUTO_SAVE_DELAY_MS)
-            persist(value)
+            persist(body)
         }
     }
 
@@ -159,22 +171,23 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
 
     /** 把待保存的正文写入磁盘，供切章、返回书架等时机复用 */
     private suspend fun savePending() {
-        val current = _text.value
-        if (current == lastSavedText) return
-        persist(current)
+        val body = _richBody.value
+        if (body.text == lastSavedText && body.spans == lastSavedSpans) return
+        persist(body)
     }
 
-    private suspend fun persist(value: String, countStats: Boolean = true) {
+    private suspend fun persist(body: RichBody, countStats: Boolean = true) {
         val chapterId = _currentChapterId.value ?: return
         _saveState.value = SaveState.SAVING
-        val chapters = runCatching { store.saveContent(bookId, chapterId, value) }.getOrNull()
+        val chapters = runCatching { store.saveRichBody(bookId, chapterId, body) }.getOrNull()
         if (chapters == null) {
             _saveState.value = SaveState.FAILED
             _message.value = "保存失败，请检查存储空间"
             return
         }
-        if (countStats) recordStats(value)
-        lastSavedText = value
+        if (countStats) recordStats(body.text)
+        lastSavedText = body.text
+        lastSavedSpans = body.spans
         _chapters.value = chapters.filter { it.deletedAt == null }.sortedBy { it.order }
         _saveState.value = SaveState.SAVED
         // 连续写作时该请求会被同名替换，只在停笔后统一触发一次后台同步。
@@ -252,7 +265,9 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
                 if (next == null) {
                     _currentChapterId.value = null
                     lastSavedText = ""
+                    lastSavedSpans = emptyList()
                     _text.value = ""
+                    _richBody.value = RichBody("")
                     _saveState.value = SaveState.SAVED
                 } else {
                     openChapter(next.id)

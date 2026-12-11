@@ -376,6 +376,7 @@ class BookStore(context: Context) {
         lock.withLock {
             val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock null
             chapterFile(bookId, chapterId).delete()
+            richFile(bookId, chapterId).delete()
             val updated = index.copy(
                 chapters = index.chapters.filterNot { it.id == chapterId },
                 book = index.book.copy(updatedAt = System.currentTimeMillis()),
@@ -407,6 +408,7 @@ class BookStore(context: Context) {
             readAllIndexes().forEach { index ->
                 index.chapters.filter { it.deletedAt != null }.forEach { chapter ->
                     if (!chapterFile(index.book.id, chapter.id).delete()) ok = false
+                    richFile(index.book.id, chapter.id).delete()
                 }
                 val kept = index.chapters.filter { it.deletedAt == null }
                 if (index.book.deletedAt != null) {
@@ -434,6 +436,47 @@ class BookStore(context: Context) {
                 val now = System.currentTimeMillis()
                 writeTextAtomic(chapterFile(bookId, chapterId), text)
                 val words = countWords(text)
+                val chapters = index.chapters.map {
+                    if (it.id == chapterId) it.copy(wordCount = words, updatedAt = now) else it
+                }
+                writeIndex(bookId, normalizeIndex(index.copy(chapters = chapters)))
+                chapters
+            }
+        }
+
+    private fun richFile(bookId: String, chapterId: String): File =
+        File(chapterFile(bookId, chapterId).parentFile, "$chapterId.rich.json")
+
+    /**
+     * 读取章节正文与用户样式。
+     *
+     * 正文以 `.txt` 为唯一真源，样式放在同名 `.rich.json`；两边正文对不上、
+     * 样式文件损坏或区间越界时自动降级成纯文本，绝不让编辑器因为样式数据崩掉。
+     */
+    suspend fun readRichBody(bookId: String, chapterId: String): RichBody = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val textFile = chapterFile(bookId, chapterId)
+            val text = if (textFile.exists()) runCatching { textFile.readText() }.getOrDefault("") else ""
+            val raw = richFile(bookId, chapterId).takeIf { it.exists() }
+                ?.let { runCatching { it.readText() }.getOrNull() }
+            RichBodyCodec.decode(raw, text)
+        }
+    }
+
+    /** 保存正文与样式并回写字数统计，返回最新章节列表。 */
+    suspend fun saveRichBody(bookId: String, chapterId: String, body: RichBody): List<ChapterMeta>? =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock null
+                val now = System.currentTimeMillis()
+                writeTextAtomic(chapterFile(bookId, chapterId), body.text)
+                val styleFile = richFile(bookId, chapterId)
+                if (body.hasStyles) {
+                    writeTextAtomic(styleFile, RichBodyCodec.encode(body))
+                } else if (styleFile.exists()) {
+                    styleFile.delete()
+                }
+                val words = countWords(body.text)
                 val chapters = index.chapters.map {
                     if (it.id == chapterId) it.copy(wordCount = words, updatedAt = now) else it
                 }
