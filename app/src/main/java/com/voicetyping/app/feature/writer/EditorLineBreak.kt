@@ -17,10 +17,12 @@ private val orderedLineRegex = Regex("^(\\s*)(\\d{1,9})([.)])(\\s+)(.*)$")
  *
  * @param before 本次输入前的正文，用于定位刚刚插入的换行符位置
  * @param symbols 快捷输入的成对符号，用于识别光标两侧的符号对
+ * @param pairJump 成对符号跳出开关，关闭后回车一律按普通换行处理
  */
 internal fun TextFieldBuffer.applySmartLineBreak(
     before: String,
     symbols: List<PunctuationSymbol>,
+    pairJump: Boolean = true,
 ): Boolean {
     val after = asCharSequence().toString()
     if (after.length != before.length + 1) return false
@@ -40,11 +42,12 @@ internal fun TextFieldBuffer.applySmartLineBreak(
 
     val breakAt = insertedStart
 
-    // 1) 成对符号跳出：光标两侧分别是开符号与闭符号，回车只把光标挪到右符号之后。
-    val closing = closingSymbolAt(before, breakAt, symbols)
-    if (closing != null) {
+    // 1) 成对符号跳出：回车不落进符号里，直接把光标挪到右符号之后。
+    //    符号中间夹着内容时同样能跳出，否则在引号里写完一句再回车就会卡在符号内。
+    val jump = if (pairJump) pairJumpTarget(before, breakAt, symbols) else null
+    if (jump != null) {
         replace(breakAt, breakAt + 1, "")
-        selection = TextRange((breakAt + closing.length).coerceAtMost(length))
+        selection = TextRange(jump.coerceAtMost(length))
         return true
     }
 
@@ -71,21 +74,36 @@ internal fun TextFieldBuffer.applySmartLineBreak(
     return true
 }
 
-/** 光标位置 [caret] 左侧正好是开符号、右侧正好是同组闭符号时，返回闭符号。 */
-private fun closingSymbolAt(
+/**
+ * 计算回车后光标该跳到哪；不需要跳出时返回 null。
+ *
+ * 只要光标位于某对符号内部就算命中，中间夹着自己刚写的正文也一样，
+ * 这样才能在引号、括号里写完一句后正常退出。同时要求区间内不跨换行、
+ * 不出现反向符号，避免把跨段落的引号误判成一对，回车时把光标弹到很远的地方。
+ */
+private fun pairJumpTarget(
     text: String,
     caret: Int,
     symbols: List<PunctuationSymbol>,
-): String? {
+): Int? {
     if (caret <= 0 || caret > text.length) return null
     for (symbol in symbols) {
         val close = symbol.closing ?: continue
         val open = symbol.symbol
         if (open.isEmpty() || close.isEmpty()) continue
-        if (caret < open.length) continue
-        if (!text.startsWith(open, caret - open.length)) continue
-        if (!text.startsWith(close, caret)) continue
-        return close
+
+        val openStart = text.lastIndexOf(open, caret - 1)
+        if (openStart < 0) continue
+        val openEnd = openStart + open.length
+        if (openEnd > caret) continue
+        val inside = text.substring(openEnd, caret)
+        if ('\n' in inside || close in inside) continue
+
+        val closeStart = text.indexOf(close, caret)
+        if (closeStart < 0) continue
+        val tail = text.substring(caret, closeStart)
+        if ('\n' in tail || open in tail) continue
+        return closeStart + close.length
     }
     return null
 }

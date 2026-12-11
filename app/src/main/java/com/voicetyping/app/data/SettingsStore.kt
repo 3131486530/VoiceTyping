@@ -169,6 +169,13 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_SENTENCE_LEAD, value).apply()
         }
 
+    /** 成对符号回车跳出：在引号括号中间按回车时，光标直接跳到右符号之后 */
+    var pairJumpEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PAIR_JUMP, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_PAIR_JUMP, value).apply()
+        }
+
     /** 首行缩进是否用全角空格实现 */
     var fullWidthSpaceIndentEnabled: Boolean
         get() = prefs.getBoolean(KEY_SPACE_INDENT, false)
@@ -270,6 +277,7 @@ class SettingsStore(context: Context) {
         private const val KEY_SCROLLBAR_ALWAYS = "layout_scrollbar_always_visible"
         private const val KEY_FOCUS_MODE = "layout_focus_mode"
         private const val KEY_SENTENCE_LEAD = "layout_sentence_lead_bold"
+        private const val KEY_PAIR_JUMP = "editor_pair_symbol_jump"
         private const val KEY_SPACE_INDENT = "paragraph_space_indent"
         private const val KEY_QUICK_INPUT_VISIBLE = "quick_input_visible"
         private const val KEY_HIGHLIGHT_CONFIG = "custom_highlight_config"

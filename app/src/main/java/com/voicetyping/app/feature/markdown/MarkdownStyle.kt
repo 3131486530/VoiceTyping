@@ -11,6 +11,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 /** 实时渲染要用的颜色，全部由调用方按主题传入，样式层不直接读 MaterialTheme。 */
@@ -74,9 +76,10 @@ object MarkdownStyler {
         palette: MdPalette,
         tints: List<MdTextTint> = emptyList(),
         lead: SpanStyle? = null,
+        indent: TextUnit? = null,
     ): MdStyledText {
         if (text.isEmpty() || text.length > MAX_STYLED_LENGTH) return MdStyledText()
-        val builder = StyleBuilder(text, palette, lead)
+        val builder = StyleBuilder(text, palette, lead, indent)
         builder.walk()
         if (tints.isEmpty()) return MdStyledText(builder.spans, builder.paragraphs)
         val spans = builder.spans.toMutableList()
@@ -98,6 +101,7 @@ object MarkdownStyler {
         private val text: String,
         private val palette: MdPalette,
         private val leadStyle: SpanStyle? = null,
+        private val firstLineIndent: TextUnit? = null,
     ) {
         val spans = mutableListOf<AnnotatedString.Range<SpanStyle>>()
         val paragraphs = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
@@ -207,8 +211,21 @@ object MarkdownStyler {
                 return
             }
 
+            applyFirstLineIndent(lineStart, lineEnd, alreadyIndented = indent > 0)
             leadSentence(contentStart, lineEnd)
             inline(contentStart, lineEnd)
+        }
+
+        /**
+         * 首行缩进用段落样式表达，不往正文里塞空格，正文与导出文本都保持干净。
+         *
+         * 行首本身已有空白（全角空格缩进或用户手敲空格）时不叠加，两种习惯可以共存，
+         * 不会出现缩进四格或者双倍缩进。
+         */
+        private fun applyFirstLineIndent(lineStart: Int, lineEnd: Int, alreadyIndented: Boolean) {
+            val unit = firstLineIndent ?: return
+            if (alreadyIndented || unit.value <= 0f) return
+            paragraph(lineStart, lineEnd, ParagraphStyle(textIndent = TextIndent(firstLine = unit)))
         }
 
         /**
@@ -224,20 +241,29 @@ object MarkdownStyler {
             while (index < to) {
                 val ch = text[index]
                 if (expectStart) {
-                    if (ch.isWhitespace() || ch in LEAD_SKIP_CHARS) {
+                    // 标点本身不放大；逗号顿号这类分句标点也在此跳过，不会占掉"首字"名额
+                    if (ch.isWhitespace() || ch in LEAD_SKIP_CHARS || isClauseBoundary(ch, index, to)) {
                         index++
                         continue
                     }
                     span(index, index + 1, style)
                     expectStart = false
                 }
-                if (isSentenceEnd(ch, index, to)) expectStart = true
+                if (isClauseBoundary(ch, index, to)) expectStart = true
                 index++
             }
         }
 
-        private fun isSentenceEnd(ch: Char, index: Int, lineEnd: Int): Boolean = when (ch) {
-            '。', '！', '？', '…', '；', '：', '!', '?', ';', '”', '』', '」', '》' -> true
+        /**
+         * 分句边界：标点之后另起一句，下一句的第一个字要重新加粗放大。
+         *
+         * 逗号、顿号、分号、冒号都算在内，所以"你好，世界！"里的"你"和"世"都是首字；
+         * 右引号、右括号收尾同样视为边界，保证"他说："后面引号内的字也能放大。
+         */
+        private fun isClauseBoundary(ch: Char, index: Int, lineEnd: Int): Boolean = when (ch) {
+            '。', '，', '、', '！', '？', '；', '：', '…',
+            '!', '?', ',', ';', ':',
+            '”', '’', '』', '」', '》', '）', '】' -> true
             // 英文句点只有位于行尾或后面跟空白时才当句末，避免把 3.14 这类数字拆开
             '.' -> index + 1 >= lineEnd || text[index + 1].isWhitespace()
             else -> false
@@ -431,12 +457,13 @@ fun TextFieldBuffer.applyMarkdownStyles(
     palette: MdPalette,
     tints: List<MdTextTint> = emptyList(),
     lead: SpanStyle? = null,
+    indent: TextUnit? = null,
 ) {
     val full = TextRange(0, length)
     getSpanStyles(full).forEach { removeStyle(it) }
     getParagraphStyles(full).forEach { removeStyle(it) }
     if (length == 0) return
-    val styled = MarkdownStyler.style(asCharSequence().toString(), palette, tints, lead)
+    val styled = MarkdownStyler.style(asCharSequence().toString(), palette, tints, lead, indent)
     for (span in styled.spans) addStyle(span.item, span.start, span.end)
     for (paragraph in styled.paragraphs) addStyle(paragraph.item, paragraph.start, paragraph.end)
 }

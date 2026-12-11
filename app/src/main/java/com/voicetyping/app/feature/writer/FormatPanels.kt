@@ -73,6 +73,7 @@ data class LayoutOptions(
     val scrollbarAlwaysVisible: Boolean = false,
     val focusModeEnabled: Boolean = false,
     val sentenceLeadEnabled: Boolean = false,
+    val pairJumpEnabled: Boolean = true,
     val firstLineIndentEnabled: Boolean = true,
     val fullWidthSpaceIndentEnabled: Boolean = false,
     val autoBlankLineEnabled: Boolean = false,
@@ -92,6 +93,7 @@ data class LayoutOptions(
         store.scrollbarAlwaysVisible = scrollbarAlwaysVisible
         store.focusModeEnabled = focusModeEnabled
         store.sentenceLeadEnabled = sentenceLeadEnabled
+        store.pairJumpEnabled = pairJumpEnabled
         store.paragraphCharIndent = firstLineIndentEnabled
         store.fullWidthSpaceIndentEnabled = fullWidthSpaceIndentEnabled
         store.paragraphBlankLine = autoBlankLineEnabled
@@ -113,6 +115,7 @@ data class LayoutOptions(
             scrollbarAlwaysVisible = store.scrollbarAlwaysVisible,
             focusModeEnabled = store.focusModeEnabled,
             sentenceLeadEnabled = store.sentenceLeadEnabled,
+            pairJumpEnabled = store.pairJumpEnabled,
             firstLineIndentEnabled = store.paragraphCharIndent,
             fullWidthSpaceIndentEnabled = store.fullWidthSpaceIndentEnabled,
             autoBlankLineEnabled = store.paragraphBlankLine,
@@ -183,7 +186,20 @@ fun LayoutFormatSheet(
                 },
             )
             Text(
-                "每句第一个字加粗并放大一档，标题与代码块不受影响",
+                "每句第一个字加粗并放大一档，逗号顿号等分句处同样另起一句；标题与代码块不受影响",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            SwitchRow(
+                label = "成对符号回车跳出",
+                checked = layout.pairJumpEnabled,
+                onCheckedChange = { value ->
+                    update { it.copy(pairJumpEnabled = value) }
+                },
+            )
+            Text(
+                "在引号、括号中间按回车时不换行，光标直接跳到右符号之后；符号里写了内容也能跳出",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 4.dp),

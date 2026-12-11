@@ -46,9 +46,17 @@ private sealed interface CoverContent {
     class Animated(val drawable: Drawable) : CoverContent
 }
 
-/** 书籍封面：有封面按原图等比裁切显示，没有封面回退到占位图案。 */
+/**
+ * 书籍封面：默认按框等比裁切填满；[fitWhole] 为 true 时整张图完整显示、四周留白。
+ * 没有封面回退到占位图案。
+ */
 @Composable
-fun BookCover(path: String?, modifier: Modifier = Modifier, corner: Dp = 10.dp) {
+fun BookCover(
+    path: String?,
+    modifier: Modifier = Modifier,
+    corner: Dp = 10.dp,
+    fitWhole: Boolean = false,
+) {
     val shape = RoundedCornerShape(corner)
     Box(
         modifier = modifier
@@ -63,7 +71,7 @@ fun BookCover(path: String?, modifier: Modifier = Modifier, corner: Dp = 10.dp) 
             is CoverContent.Still -> Image(
                 bitmap = current.bitmap.asImageBitmap(),
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = if (fitWhole) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -71,7 +79,11 @@ fun BookCover(path: String?, modifier: Modifier = Modifier, corner: Dp = 10.dp) 
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
                     ImageView(context).apply {
-                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        scaleType = if (fitWhole) {
+                            ImageView.ScaleType.FIT_CENTER
+                        } else {
+                            ImageView.ScaleType.CENTER_CROP
+                        }
                         setImageDrawable(current.drawable)
                         resumeAnimation()
                     }

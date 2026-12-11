@@ -232,6 +232,10 @@ fun WriterScreen(
     val mdLeadStyle = remember(layout.sentenceLeadEnabled, fontSizeSp) {
         sentenceLeadStyle(layout.sentenceLeadEnabled, fontSizeSp)
     }
+    // 首行缩进两个字符宽，关闭时为 null；用段落样式实现，正文不留空格
+    val mdIndentUnit = remember(layout.firstLineIndentEnabled, fontSizeSp) {
+        if (layout.firstLineIndentEnabled) (fontSizeSp * 2f).sp else null
+    }
     val matches = remember(editorText, findQuery, caseSensitive) {
         findMatches(editorText, findQuery, caseSensitive)
     }
@@ -339,7 +343,7 @@ fun WriterScreen(
         fieldState.edit {
             replace(0, length, output.text)
             selection = TextRange(output.cursorOffset.coerceIn(0, output.text.length))
-            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle)
+            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle, mdIndentUnit)
         }
         localMessage = "已按规则整理段落"
     }
@@ -354,7 +358,7 @@ fun WriterScreen(
             val end = selection.end.coerceIn(start, length)
             replace(start, end, raw)
             selection = TextRange((start + caretOffset).coerceIn(start, start + raw.length))
-            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle)
+            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle, mdIndentUnit)
         }
     }
 
@@ -545,7 +549,7 @@ fun WriterScreen(
                             fieldState.edit {
                                 replace(range.first, range.last + 1, replaceQuery)
                                 selection = TextRange(range.first + replaceQuery.length)
-                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle)
+                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle, mdIndentUnit)
                             }
                         }
                     },
@@ -555,7 +559,7 @@ fun WriterScreen(
                                 for (range in matches.asReversed()) {
                                     replace(range.first, range.last + 1, replaceQuery)
                                 }
-                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle)
+                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle, mdIndentUnit)
                             }
                             matchIndex = 0
                         }
@@ -1065,6 +1069,10 @@ private fun ChapterEditor(
     val leadStyle = remember(layout.sentenceLeadEnabled, fontSizeSp) {
         sentenceLeadStyle(layout.sentenceLeadEnabled, fontSizeSp)
     }
+    // 首行缩进两个字符宽，关闭时为 null；走段落样式，正文里不会真的插入空格
+    val indentUnit = remember(layout.firstLineIndentEnabled, fontSizeSp) {
+        if (layout.firstLineIndentEnabled) (fontSizeSp * 2f).sp else null
+    }
 
     LaunchedEffect(text, mdPalette) {
         if (fieldState.text.toString() != text) {
@@ -1073,16 +1081,16 @@ private fun ChapterEditor(
             fieldState.edit {
                 replace(0, length, text)
                 selection = TextRange(text.length)
-                applyMarkdownStyles(mdPalette, tintProvider(text), leadStyle)
+                applyMarkdownStyles(mdPalette, tintProvider(text), leadStyle, indentUnit)
             }
             styleSyncedText.set(text)
         }
     }
     // 高亮配置（对话高亮、自定义词库与颜色）变化时，正文没动但着色要跟着变。
-    LaunchedEffect(tintProvider, mdPalette, leadStyle) {
+    LaunchedEffect(tintProvider, mdPalette, leadStyle, indentUnit) {
         if (fieldState.text.isNotEmpty()) {
             fieldState.edit {
-                applyMarkdownStyles(mdPalette, tintProvider(asCharSequence().toString()), leadStyle)
+                applyMarkdownStyles(mdPalette, tintProvider(asCharSequence().toString()), leadStyle, indentUnit)
             }
         }
     }
@@ -1091,7 +1099,7 @@ private fun ChapterEditor(
     LaunchedEffect(fieldState, mdPalette) {
         snapshotFlow { fieldState.text.toString() }.collect { value ->
             if (value != styleSyncedText.get()) {
-                fieldState.edit { applyMarkdownStyles(mdPalette, tintProvider(value), leadStyle) }
+                fieldState.edit { applyMarkdownStyles(mdPalette, tintProvider(value), leadStyle, indentUnit) }
                 styleSyncedText.set(value)
             }
         }
@@ -1174,13 +1182,13 @@ private fun ChapterEditor(
                     state = fieldState,
                     // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
                     // 也不会出现"先一帧纯文本再补样式"的闪烁。
-                    inputTransformation = remember(mdPalette, tintProvider, pairSymbols, styleSyncedText, leadStyle) {
+                    inputTransformation = remember(mdPalette, tintProvider, pairSymbols, styleSyncedText, leadStyle, indentUnit, layout.pairJumpEnabled) {
                         InputTransformation {
                             // 回车先按"跳出符号对 / 有序列表接序"处理，再按最终正文重算样式，
                             // 三件事都在同一个事务里，不会先闪一帧纯文本。
-                            applySmartLineBreak(styleSyncedText.get(), pairSymbols)
+                            applySmartLineBreak(styleSyncedText.get(), pairSymbols, layout.pairJumpEnabled)
                             val currentText = asCharSequence().toString()
-                            applyMarkdownStyles(mdPalette, tintProvider(currentText), leadStyle)
+                            applyMarkdownStyles(mdPalette, tintProvider(currentText), leadStyle, indentUnit)
                             styleSyncedText.set(currentText)
                         }
                     },

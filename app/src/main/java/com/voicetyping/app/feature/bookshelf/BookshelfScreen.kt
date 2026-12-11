@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -510,7 +510,7 @@ private fun BookCard(
     onMore: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().height(148.dp),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         colors = CardDefaults.cardColors(
@@ -521,66 +521,73 @@ private fun BookCard(
             },
         ),
     ) {
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(14.dp),
+                .padding(10.dp),
         ) {
-            // 封面定宽、按卡片高度撑满并等比裁切；没有封面时组件自己回退到占位图案。
-            BookCover(
-                path = coverPath,
-                modifier = Modifier.width(66.dp).fillMaxHeight(),
-                corner = 12.dp,
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = book.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+            // 封面按 3:4 的框完整显示整张图片，不裁切；原图比例不同时四周留白。
+            // 书名固定排在图片下方，不做左图右文。
+            Box(modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f)) {
+                BookCover(
+                    path = coverPath,
+                    modifier = Modifier.fillMaxSize(),
+                    corner = 12.dp,
+                    fitWhole = true,
+                )
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (selected) {
+                            Icons.Filled.CheckCircle
+                        } else {
+                            Icons.Outlined.RadioButtonUnchecked
+                        },
+                        contentDescription = null,
+                        tint = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(22.dp),
                     )
-                    if (selectionMode) {
-                        Icon(
-                            imageVector = if (selected) {
-                                Icons.Filled.CheckCircle
-                            } else {
-                                Icons.Outlined.RadioButtonUnchecked
-                            },
-                            contentDescription = null,
-                            tint = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outline
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
-                        IconButton(onClick = onMore, modifier = Modifier.size(28.dp)) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "更多操作",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
                 }
-                Spacer(Modifier.height(6.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = book.title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "${book.chapterCount} 章 · ${formatWordCount(book.wordCount)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = formatUpdatedAt(book.updatedAt),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                if (!selectionMode) {
+                    IconButton(onClick = onMore, modifier = Modifier.size(24.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "更多操作",
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
+            Text(
+                text = formatUpdatedAt(book.updatedAt),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
