@@ -103,6 +103,7 @@ fun WriterScreen(
     onOpenOutline: () -> Unit,
     onOpenBoards: () -> Unit,
     onOpenReader: (chapterId: String?) -> Unit,
+    onOpenHelp: () -> Unit,
     viewModel: WriterViewModel = viewModel(factory = WriterViewModel.factory(bookId)),
 ) {
     val chapters by viewModel.chapters.collectAsStateWithLifecycle()
@@ -448,6 +449,15 @@ fun WriterScreen(
                                 onClick = {
                                     showFormatMenu = false
                                     showSensitiveWords = true
+                                },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                            DropdownMenuItem(
+                                text = { Text("帮助与反馈") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    viewModel.flushNow()
+                                    onOpenHelp()
                                 },
                             )
                         }

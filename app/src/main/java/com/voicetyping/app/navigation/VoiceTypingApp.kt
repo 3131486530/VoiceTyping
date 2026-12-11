@@ -123,6 +123,7 @@ fun VoiceTypingApp() {
                 onOpenReader = { chapterId ->
                     navController.navigate(readerRoute(bookId, chapterId))
                 },
+                onOpenHelp = { navController.navigate(ROUTE_HELP) },
             )
         }
         composable(
