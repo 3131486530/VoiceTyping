@@ -56,6 +56,12 @@ class ReaderTtsController(context: Context) {
             }
         }
 
+        /** 旧版回调为抽象方法，必须实现；内部统一转交新回调处理 */
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun onError(utteranceId: String?) {
+            onError(utteranceId, TextToSpeech.ERROR)
+        }
+
         override fun onError(utteranceId: String?, errorCode: Int) {
             mainHandler.post { onFinished?.invoke() }
         }
