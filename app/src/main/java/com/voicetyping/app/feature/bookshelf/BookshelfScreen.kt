@@ -1,5 +1,6 @@
 package com.voicetyping.app.feature.bookshelf
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -14,7 +15,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -25,15 +28,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,16 +54,19 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,10 +110,22 @@ fun BookshelfScreen(
     var movingBook by remember { mutableStateOf<BookMeta?>(null) }
     var managingGroups by remember { mutableStateOf(false) }
     var deletingGroup by remember { mutableStateOf<BookGroup?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    val selectedIds = remember { mutableStateListOf<String>() }
+    var batchMoving by remember { mutableStateOf(false) }
+    var batchTrashPending by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.refresh()
         viewModel.checkUpdateSilently()
+    }
+
+    LaunchedEffect(visibleBooks, selectionMode) {
+        if (!selectionMode) {
+            selectedIds.clear()
+        } else {
+            selectedIds.retainAll(visibleBooks.map { it.id }.toSet())
+        }
     }
 
     LaunchedEffect(message) {
@@ -113,38 +137,96 @@ fun BookshelfScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text("书架") },
-                actions = {
-                    if (books.isNotEmpty()) {
-                        Text(
-                            text = "${books.size} 部作品 · ${formatWordCount(books.sumOf { it.wordCount })}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
-                    }
-                    IconButton(onClick = onOpenStats) {
-                        Icon(Icons.Outlined.Insights, contentDescription = "码字统计")
-                    }
-                    IconButton(onClick = onOpenTrash) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "回收站")
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "设置")
-                    }
-                },
-            )
+            if (selectionMode) {
+                TopAppBar(
+                    title = { Text("已选 ${selectedIds.size} 部") },
+                    navigationIcon = {
+                        IconButton(onClick = { selectionMode = false }) {
+                            Icon(Icons.Filled.Close, contentDescription = "退出多选")
+                        }
+                    },
+                    actions = {
+                        val allSelected = visibleBooks.isNotEmpty() &&
+                            selectedIds.size == visibleBooks.size
+                        IconButton(onClick = {
+                            if (allSelected) {
+                                selectedIds.clear()
+                            } else {
+                                selectedIds.clear()
+                                selectedIds.addAll(visibleBooks.map { it.id })
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Outlined.SelectAll,
+                                contentDescription = if (allSelected) "取消全选" else "全选",
+                            )
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("书架") },
+                    actions = {
+                        if (books.isNotEmpty()) {
+                            Text(
+                                text = "${books.size} 部作品 · ${formatWordCount(books.sumOf { it.wordCount })}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 8.dp),
+                            )
+                        }
+                        IconButton(onClick = onOpenStats) {
+                            Icon(Icons.Outlined.Insights, contentDescription = "码字统计")
+                        }
+                        IconButton(onClick = onOpenTrash) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "回收站")
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Outlined.Settings, contentDescription = "设置")
+                        }
+                    },
+                )
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    newTitle = ""
-                    creating = true
-                },
-                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                text = { Text("新建作品") },
-            )
+            if (!selectionMode) {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        newTitle = ""
+                        creating = true
+                    },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text("新建作品") },
+                )
+            }
+        },
+        bottomBar = {
+            if (selectionMode) {
+                Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { batchMoving = true },
+                            modifier = Modifier.weight(1f),
+                            enabled = selectedIds.isNotEmpty(),
+                        ) { Text("移动到分组") }
+                        Button(
+                            onClick = { batchTrashPending = true },
+                            modifier = Modifier.weight(1f),
+                            enabled = selectedIds.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                        ) { Text("移入回收站") }
+                    }
+                }
+            }
         },
     ) { padding ->
         when {
@@ -167,13 +249,15 @@ fun BookshelfScreen(
                 updateAvailable?.let { info ->
                     UpdateBanner(version = info.version, onClick = onOpenAbout)
                 }
-                GroupBar(
-                    groups = groups,
-                    books = books,
-                    selected = selectedGroup,
-                    onSelect = viewModel::selectGroup,
-                    onManage = { managingGroups = true },
-                )
+                if (!selectionMode) {
+                    GroupBar(
+                        groups = groups,
+                        books = books,
+                        selected = selectedGroup,
+                        onSelect = viewModel::selectGroup,
+                        onManage = { managingGroups = true },
+                    )
+                }
                 if (visibleBooks.isEmpty()) {
                     GroupEmptyHint(groupName = groupNameOf(groups, selectedGroup))
                 }
@@ -188,8 +272,33 @@ fun BookshelfScreen(
                         Box {
                             BookCard(
                                 book = book,
-                                onClick = { onOpenBook(book.id) },
-                                onLongClick = { menuBookId = book.id },
+                                selected = selectedIds.contains(book.id),
+                                selectionMode = selectionMode,
+                                onClick = {
+                                    if (selectionMode) {
+                                        if (selectedIds.contains(book.id)) {
+                                            selectedIds.remove(book.id)
+                                        } else {
+                                            selectedIds.add(book.id)
+                                        }
+                                    } else {
+                                        onOpenBook(book.id)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (selectionMode) {
+                                        if (selectedIds.contains(book.id)) {
+                                            selectedIds.remove(book.id)
+                                        } else {
+                                            selectedIds.add(book.id)
+                                        }
+                                    } else {
+                                        selectionMode = true
+                                        selectedIds.clear()
+                                        selectedIds.add(book.id)
+                                    }
+                                },
+                                onMore = { menuBookId = book.id },
                             )
                             DropdownMenu(
                                 expanded = menuBookId == book.id,
@@ -252,6 +361,44 @@ fun BookshelfScreen(
                 viewModel.renameBook(book.id, renameTitle)
             },
             onDismiss = { renamingBook = null },
+        )
+    }
+
+    if (batchMoving) {
+        BatchGroupPickerDialog(
+            count = selectedIds.size,
+            groups = groups,
+            books = books,
+            onPick = { groupId ->
+                val ids = selectedIds.toList()
+                batchMoving = false
+                selectionMode = false
+                viewModel.moveBooks(ids, groupId)
+            },
+            onDismiss = { batchMoving = false },
+        )
+    }
+
+    if (batchTrashPending) {
+        AlertDialog(
+            onDismissRequest = { batchTrashPending = false },
+            title = { Text("移入回收站") },
+            text = {
+                Text("选中的 ${selectedIds.size} 部作品及其章节将移入回收站，可随时恢复。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ids = selectedIds.toList()
+                    batchTrashPending = false
+                    selectionMode = false
+                    viewModel.trashBooks(ids)
+                }) {
+                    Text("移入回收站", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { batchTrashPending = false }) { Text("取消") }
+            },
         )
     }
 
@@ -328,11 +475,25 @@ fun BookshelfScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookCard(book: BookMeta, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun BookCard(
+    book: BookMeta,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMore: () -> Unit,
+) {
     Card(
         modifier = Modifier.fillMaxWidth().height(148.dp),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
     ) {
         Column(
             modifier = Modifier
@@ -340,12 +501,39 @@ private fun BookCard(book: BookMeta, onClick: () -> Unit, onLongClick: () -> Uni
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(16.dp),
         ) {
-            Text(
-                text = book.title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (selected) {
+                            Icons.Filled.CheckCircle
+                        } else {
+                            Icons.Outlined.RadioButtonUnchecked
+                        },
+                        contentDescription = null,
+                        tint = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    IconButton(onClick = onMore, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "更多操作",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(6.dp))
             Text(
                 text = "${book.chapterCount} 章 · ${formatWordCount(book.wordCount)}",
@@ -706,6 +894,55 @@ private fun GroupManageDialog(
             } else {
                 TextButton(onClick = onClose) { Text("关闭") }
             }
+        },
+    )
+}
+
+@Composable
+private fun BatchGroupPickerDialog(
+    count: Int,
+    groups: List<BookGroup>,
+    books: List<BookMeta>,
+    onPick: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("移动 $count 部作品到") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                val free = books.count { it.groupId == null }
+                GroupOptionRow(
+                    label = "未分组",
+                    detail = "$free 部作品",
+                    selected = false,
+                    onClick = { onPick(null) },
+                )
+                groups.forEach { group ->
+                    val owned = books.count { it.groupId == group.id }
+                    GroupOptionRow(
+                        label = group.name,
+                        detail = "$owned 部作品",
+                        selected = false,
+                        onClick = { onPick(group.id) },
+                    )
+                }
+                if (groups.isEmpty()) {
+                    Text(
+                        text = "还没有分组，先在书架顶部的「管理」里新建一个。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
 }

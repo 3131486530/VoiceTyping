@@ -158,6 +158,45 @@ class BookshelfViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 批量移入回收站，逐部处理，失败计入提示。 */
+    fun trashBooks(bookIds: List<String>) {
+        if (bookIds.isEmpty()) return
+        viewModelScope.launch {
+            var failed = 0
+            bookIds.forEach { id ->
+                val ok = runCatching { store.trashBook(id) }.getOrDefault(false)
+                if (!ok) failed++
+            }
+            loadLibrary()
+            _message.value = if (failed == 0) {
+                "已把 ${bookIds.size} 部作品移入回收站"
+            } else {
+                "${bookIds.size - failed} 部已移入回收站，$failed 部失败"
+            }
+        }
+    }
+
+    /** 批量移动到分组；groupId 为 null 表示移回未分组。 */
+    fun moveBooks(bookIds: List<String>, groupId: String?) {
+        if (bookIds.isEmpty()) return
+        viewModelScope.launch {
+            var failed = 0
+            bookIds.forEach { id ->
+                val ok = runCatching { store.setGroup(id, groupId) }.getOrDefault(false)
+                if (!ok) failed++
+            }
+            _books.value = runCatching { store.listBooks() }.getOrElse { _books.value }
+            val name = groupId
+                ?.let { id -> _groups.value.firstOrNull { it.id == id }?.name }
+                ?: "未分组"
+            _message.value = if (failed == 0) {
+                "已移动 ${bookIds.size} 部作品到「$name」"
+            } else {
+                "${bookIds.size - failed} 部已移动，$failed 部失败"
+            }
+        }
+    }
+
     fun createBook(title: String, onCreated: (String) -> Unit) {
         viewModelScope.launch {
             val index = runCatching { store.createBook(title) }.getOrNull()
