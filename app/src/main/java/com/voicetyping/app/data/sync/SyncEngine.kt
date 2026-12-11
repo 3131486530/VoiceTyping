@@ -14,6 +14,7 @@ import java.util.Locale
  */
 class SyncEngine(context: Context) {
 
+    private val appContext = context.applicationContext
     private val indexer = WorkspaceIndexer(context)
     private val stateStore = SyncStateStore(context)
 
@@ -38,6 +39,11 @@ class SyncEngine(context: Context) {
         val client = WebDavClient(config)
         val baselines = stateStore.load().toMutableMap()
         val items = plan.actionable
+        // 只要有文件会被远端内容覆盖，就先给整库留一份回滚点；纯上传不需要。
+        if (items.any { it.action == SyncAction.DOWNLOAD || it.action == SyncAction.KEEP_BOTH }) {
+            onProgress(SyncProgress("留存整库快照", 0, items.size))
+            SnapshotStore(appContext).create(SnapshotReason.BEFORE_SYNC)
+        }
         var uploaded = 0
         var downloaded = 0
         var conflicts = 0

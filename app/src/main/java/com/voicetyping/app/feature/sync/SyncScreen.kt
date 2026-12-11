@@ -94,6 +94,9 @@ fun SyncScreen(
             Spacer(Modifier.height(8.dp))
             StatusCard(state)
             Spacer(Modifier.height(16.dp))
+            GroupLabel("自动同步")
+            SyncAutomationPanel()
+            Spacer(Modifier.height(16.dp))
             GroupLabel("WebDAV 连接")
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -251,6 +254,10 @@ fun SyncScreen(
                     }
                 }
             }
+
+            Spacer(Modifier.height(16.dp))
+            GroupLabel("本地快照")
+            SnapshotPanel()
 
             val report = state.report
             if (report != null) {

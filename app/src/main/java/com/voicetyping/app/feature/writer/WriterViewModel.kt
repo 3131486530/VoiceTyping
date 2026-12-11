@@ -13,6 +13,7 @@ import com.voicetyping.app.data.ChapterWordCountStore
 import com.voicetyping.app.data.WritingStatsStore
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
+import com.voicetyping.app.data.sync.SyncScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -176,6 +177,8 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
         lastSavedText = value
         _chapters.value = chapters.filter { it.deletedAt == null }.sortedBy { it.order }
         _saveState.value = SaveState.SAVED
+        // 连续写作时该请求会被同名替换，只在停笔后统一触发一次后台同步。
+        SyncScheduler.scheduleAfterEdit(getApplication<Application>())
     }
 
     fun createChapter(onCreated: (String) -> Unit) {
