@@ -1192,7 +1192,10 @@ private fun ChapterEditor(
                                 if (caret <= 0 || caret > current.length) return@onPreviewKeyEvent false
                                 if (current[caret - 1] != '\n') return@onPreviewKeyEvent false
                                 // 删掉前一个换行，两段合并，光标自然落到上一段的末尾。
-                                fieldState.edit { delete(caret - 1, caret) }
+                                fieldState.edit {
+                                    replace(caret - 1, caret, "")
+                                    selection = TextRange(caret - 1)
+                                }
                                 true
                             }
                             .padding(
