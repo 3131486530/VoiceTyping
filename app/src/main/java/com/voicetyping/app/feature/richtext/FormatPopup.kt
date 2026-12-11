@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
@@ -74,6 +75,9 @@ fun SelectionFormatPopup(
     layoutResult: TextLayoutResult?,
     baseFontSizeSp: Float,
     visible: Boolean,
+    contentOffsetX: Dp = 0.dp,
+    contentOffsetY: Dp = 0.dp,
+    scrollOffsetPx: Int = 0,
     onStylesChanged: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -103,19 +107,25 @@ fun SelectionFormatPopup(
     val popupHeightPx = with(density) { POPUP_HEIGHT_DP.dp.roundToPx() }
     val popupWidthPx = with(density) { POPUP_ESTIMATED_WIDTH_DP.dp.roundToPx() }
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.roundToPx() }
+    // 排版坐标是"文本内容坐标"，外面还套着左右留白、上留白和滚动了多少，要一起算进来，
+    // 否则算出来的位置会整块往下沉，压到正文和两端的选中手柄上。
+    val offsetXPx = with(density) { contentOffsetX.roundToPx() }
+    val offsetYPx = with(density) { contentOffsetY.roundToPx() }
     // 拿不到排版结果时（例如正文刚被整篇替换）退化为屏幕中部的固定位置，功能不降级。
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.roundToPx() }
     val x = if (box != null) {
-        (box.left.roundToInt() - popupWidthPx / 3)
+        (offsetXPx + box.left.roundToInt() - popupWidthPx / 3)
             .coerceIn(0, (screenWidthPx - popupWidthPx).coerceAtLeast(0))
     } else {
         ((screenWidthPx - popupWidthPx) / 2).coerceAtLeast(0)
     }
     // 工具栏整条压在选中内容的上方：底边贴着选区首行的上沿，正文和两端的选中手柄都挡不到。
     val y = if (box != null) {
-        val above = (box.top - popupHeightPx - 8).roundToInt()
+        val boxTop = offsetYPx + box.top.roundToInt() - scrollOffsetPx
+        val boxBottom = offsetYPx + box.bottom.roundToInt() - scrollOffsetPx
+        val above = boxTop - popupHeightPx - 8
         // 上方空间不够才翻到选区下方
-        if (above > 0) above else (box.bottom + 8).roundToInt()
+        if (above > 0) above else boxBottom + 8
     } else {
         (screenHeightPx * 0.45f).roundToInt()
     }

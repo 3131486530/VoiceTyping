@@ -15,16 +15,12 @@ class TextTint(val start: Int, val end: Int, val color: Color)
 
 data class AutoStyleConfig(
     val fontSizeSp: Float = 16f,
-    val indentEnabled: Boolean = false,
     val leadEnabled: Boolean = false,
     val tints: List<TextTint> = emptyList(),
 )
 
 /** 句末标点：这些字符之后重新起句，下一个可见字符按句首处理。 */
 private const val SENTENCE_END = "。！？!?；;…"
-
-/** 段首缩进就是两个全角空格，只存在于渲染层，正文里一个都没有。 */
-private const val INDENT = "\u3000\u3000"
 
 private const val LEAD_SCALE = 1.24f
 
@@ -40,54 +36,11 @@ private const val LEAD_SCALE = 1.24f
  */
 fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
     return OutputTransformation {
-        val originalLength = length
-        // 插入之前先记下原始光标：replace 之后 buffer 里的 selection 已经被撑开的长度带偏了。
-        val selectionSnapshot = selection
+        // 段首缩进不在这里做：它改由正文样式的 ParagraphStyle(textIndent) 承担。
+        // 渲染层插字符那套会让光标落在插入点之前，回车后的新段光标始终追不上缩进，
+        // 退格还会把虚拟缩进"删"掉，所以整块撤掉了。
 
-        // 1) 段首缩进。从后往前插，前面还没处理的段落索引就不会被撑开的长度带偏。
-        val indentPoints = ArrayList<Int>()
-        if (config.indentEnabled) {
-            val starts = ArrayList<Int>()
-            var start = 0
-            while (true) {
-                var end = start
-                while (end < originalLength && charAt(end) != '\n') end++
-                // 空段落、文末空段、整篇还是空的章节都算一个段，一律给缩进：
-                // 光标一进去就落在缩进后面，不用等输入内容才跳过去。
-                // 段首自己已经带了空格（老正文遗留的全角空格）就不再叠，避免出现四字缩进。
-                if (start >= originalLength || !isSpace(charAt(start))) {
-                    starts.add(start)
-                }
-                if (end >= originalLength) break
-                start = end + 1
-            }
-            for (index in starts.indices.reversed()) {
-                replace(starts[index], starts[index], INDENT)
-            }
-            indentPoints.addAll(starts)
-            // 光标原本就停在某个段首时，缩进是插在它前面的：不显式推一把，光标会留在
-            // 没缩进的位置上（回车产生的新空段就是这样），输入第一个字才跳过去。
-            // 这里把光标直接落到该段缩进之后，视觉和落点始终一致。
-            if (selectionSnapshot.collapsed) {
-                val caret = selectionSnapshot.start
-                val hit = starts.indexOf(caret)
-                if (hit >= 0) {
-                    // starts 升序，命中点之前的每一段都插了两个字，再加上自己这一段。
-                    placeCursorBeforeCharAt((caret + (hit + 1) * INDENT.length).coerceIn(0, length))
-                }
-            }
-        }
-
-        // 原索引 → 插入缩进后的索引：缩进字符总在原文位置之前，所以按"插入点 <= index"累计。
-        fun mapped(index: Int): Int {
-            var offset = 0
-            for (point in indentPoints) {
-                if (point <= index) offset += INDENT.length
-            }
-            return (index + offset).coerceIn(0, length)
-        }
-
-        // 2) 句首首字加粗放大。段落结构没变（缩进不是换行），直接在变换后的正文上扫描。
+        // 1) 句首首字加粗放大，直接在正文上扫描。
         val leadSize = (config.fontSizeSp * LEAD_SCALE).sp
         var paragraphStart = 0
         while (paragraphStart < length) {
@@ -99,14 +52,14 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
             paragraphStart = paragraphEnd + 1
         }
 
-        // 3) 高亮区间按偏移映射过来
+        // 2) 高亮区间原样落到显示层，不做偏移映射。
         for (tint in config.tints) {
-            val start = mapped(tint.start)
-            val end = mapped(tint.end)
-            if (start < end) {
+            val tintStart = tint.start.coerceIn(0, length)
+            val tintEnd = tint.end.coerceIn(0, length)
+            if (tintStart < tintEnd) {
                 addStyle(
                     spanStyle = SpanStyle(color = tint.color),
-                    range = TextRange(start, end),
+                    range = TextRange(tintStart, tintEnd),
                     expandPolicy = ExpandPolicy.InsideOnly,
                 )
             }

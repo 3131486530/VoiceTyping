@@ -13,11 +13,6 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
@@ -88,6 +83,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -117,6 +113,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
 import java.util.concurrent.atomic.AtomicReference
@@ -1054,7 +1051,6 @@ private fun ChapterEditor(
     val autoStyle = remember(fontSizeSp, layout.firstLineIndentEnabled, layout.sentenceLeadEnabled, tints) {
         AutoStyleConfig(
             fontSizeSp = fontSizeSp,
-            indentEnabled = layout.firstLineIndentEnabled,
             leadEnabled = layout.sentenceLeadEnabled,
             tints = tints,
         )
@@ -1114,11 +1110,19 @@ private fun ChapterEditor(
         }
     }
 
+    // 段首缩进交给段落样式：整段首行跟着一起右移，光标、换行测量、空段落行高
+    // 都在同一条排版路径上，光标一进段首就停在缩进之后，也不用往正文里塞字符。
+    val bodyParagraphStyle = if (layout.firstLineIndentEnabled) {
+        ParagraphStyle(textIndent = TextIndent(firstLine = (fontSizeSp * 2f).sp))
+    } else {
+        ParagraphStyle.Default
+    }
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
         color = MaterialTheme.colorScheme.onBackground,
         fontSize = fontSizeSp.sp,
         lineHeight = (fontSizeSp * lineHeightScale).sp,
         letterSpacing = layout.letterSpacingSp.sp,
+        paragraphStyle = bodyParagraphStyle,
     )
     val titleColor = if (layout.chapterTitleColorArgb == 0) {
         MaterialTheme.colorScheme.onBackground
@@ -1178,26 +1182,6 @@ private fun ChapterEditor(
                         onTextLayout = { getResult -> textLayoutResult = getResult() },
                         modifier = Modifier
                             .fillMaxSize()
-                            // 段首退格：光标贴在缩进后面时，一次退格直接并回上一段末尾，
-                            // 而不是先把渲染层那两个全角空格"删"掉（那会把光标丢在没缩进的位置）。
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                if (event.key != Key.Backspace) return@onPreviewKeyEvent false
-                                // 输入法组词中不插手，交给它自己处理。
-                                if (fieldState.composition != null) return@onPreviewKeyEvent false
-                                val selectionNow = fieldState.selection
-                                if (!selectionNow.collapsed) return@onPreviewKeyEvent false
-                                val caret = selectionNow.start
-                                val current = fieldState.text
-                                if (caret <= 0 || caret > current.length) return@onPreviewKeyEvent false
-                                if (current[caret - 1] != '\n') return@onPreviewKeyEvent false
-                                // 删掉前一个换行，两段合并，光标自然落到上一段的末尾。
-                                fieldState.edit {
-                                    replace(caret - 1, caret, "")
-                                    selection = TextRange(caret - 1)
-                                }
-                                true
-                            }
                             .padding(
                                 start = sidePadding,
                                 end = sidePadding,
@@ -1215,6 +1199,9 @@ private fun ChapterEditor(
                     layoutResult = textLayoutResult,
                     baseFontSizeSp = fontSizeSp,
                     visible = showFormatBar,
+                    contentOffsetX = sidePadding,
+                    contentOffsetY = contentTopPadding,
+                    scrollOffsetPx = scrollState.value,
                     onStylesChanged = {
                         lastReported = fieldState.text.toString()
                         onBodyChange(fieldState.collectRichBody(fontSizeSp))
