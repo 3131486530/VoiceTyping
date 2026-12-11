@@ -1,7 +1,7 @@
 package com.voicetyping.app.feature.writer
 
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldBuffer
 
 /** 有序列表行前缀：缩进 + 序号 + 分隔符 + 空白 + 正文。 */
 private val orderedLineRegex = Regex("^(\\s*)(\\d{1,9})([.)])(\\s+)(.*)$")
