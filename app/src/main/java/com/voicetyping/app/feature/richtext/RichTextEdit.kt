@@ -1,8 +1,6 @@
 package com.voicetyping.app.feature.richtext
 
 import androidx.compose.foundation.text.input.ExpandPolicy
-import androidx.compose.foundation.text.input.paragraphStyle
-import androidx.compose.foundation.text.input.spanStyle
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
@@ -120,56 +118,49 @@ private fun argbOf(color: Color): Int {
     return (a shl 24) or (r shl 16) or (g shl 8) or b
 }
 
-/** 选中区间的开关式样式：命中则整体去掉，否则补上。 */
-fun TextFieldState.toggleSpan(
-    same: (SpanStyle) -> Boolean,
-    style: () -> SpanStyle,
-) {
-    edit {
-        if (selection.collapsed) return@edit
-        val existing = getSpanStyles(selection).filter { same(it.spanStyle) }
-        if (existing.isNotEmpty()) {
-            existing.forEach { removeStyle(it) }
-        } else {
-            addStyle(
-                spanStyle = style(),
-                range = selection,
-                expandPolicy = ExpandPolicy.AtEnd,
-            )
-        }
-    }
+/** 把一条 SpanStyle 叠加进合成结果：同一属性后者覆盖前者。 */
+private fun RichSpan.mergeWith(style: SpanStyle, baseFontSizeSp: Float): RichSpan {
+    val weight = style.fontWeight
+    val decoration = style.textDecoration
+    val size = style.fontSize?.value?.takeIf { it > 0f }?.div(baseFontSizeSp)
+    return copy(
+        bold = bold || (weight != null && weight.weight >= BOLD_WEIGHT),
+        italic = italic || style.fontStyle == FontStyle.Italic,
+        underline = underline || decoration?.contains(TextDecoration.Underline) == true,
+        strike = strike || decoration?.contains(TextDecoration.LineThrough) == true,
+        colorArgb = if (style.color == Color.Unspecified) colorArgb else argbOf(style.color),
+        sizeScale = size ?: sizeScale,
+    )
 }
 
-/** 选区字号整体放大 / 缩小一档，基于当前生效的倍数继续叠加。 */
-fun TextFieldState.scaleSelectionFontSize(baseFontSizeSp: Float, delta: Float) {
-    edit {
-        if (selection.collapsed) return@edit
-        val current = getSpanStyles(selection)
-            .mapNotNull { it.spanStyle.fontSize?.value }
-            .lastOrNull()
-            ?.div(baseFontSizeSp)
-            ?: 1f
-        val next = (current + delta).coerceIn(0.75f, 2.5f)
-        addStyle(
-            spanStyle = SpanStyle(fontSize = (baseFontSizeSp * next).sp),
-            range = selection,
-            expandPolicy = ExpandPolicy.AtEnd,
-        )
-    }
+/** 选区当前生效的合并样式，供弹窗显示按钮状态。 */
+fun TextFieldState.currentSelectionSpan(baseFontSizeSp: Float): RichSpan {
+    val sel = selection
+    if (sel.collapsed) return RichSpan(0, 0)
+    return textStyles.getSpanStyles(sel)
+        .sortedBy { it.start }
+        .fold(RichSpan(0, 0)) { acc, range -> acc.mergeWith(range.item, baseFontSizeSp) }
 }
 
-/** 选区着色；colorArgb 为 0 表示清除颜色。 */
-fun TextFieldState.tintSelection(colorArgb: Int) {
+/**
+ * 对选区统一套一次样式变换：先抹掉旧 span，再写回合成结果。
+ *
+ * 这样同一段文字无论点多少次加粗 / 换多少次颜色，落盘永远只有一条 span，
+ * 不会出现层层叠加、越存越肥的情况。
+ */
+fun TextFieldState.applySelectionSpan(baseFontSizeSp: Float, transform: (RichSpan) -> RichSpan) {
+    val sel = selection
+    if (sel.collapsed) return
+    val next = transform(currentSelectionSpan(baseFontSizeSp))
+    val hasAny = next.bold || next.italic || next.underline || next.strike ||
+        next.colorArgb != 0 || next.sizeScale != 1f
+    val style = next.toSpanStyle(baseFontSizeSp)
     edit {
-        if (selection.collapsed) return@edit
-        if (colorArgb == 0) {
-            getSpanStyles(selection)
-                .filter { it.spanStyle.color != Color.Unspecified }
-                .forEach { removeStyle(it) }
-        } else {
+        getSpanStyles(sel).forEach { removeStyle(it) }
+        if (hasAny) {
             addStyle(
-                spanStyle = SpanStyle(color = Color(colorArgb)),
-                range = selection,
+                spanStyle = style,
+                range = sel,
                 expandPolicy = ExpandPolicy.AtEnd,
             )
         }

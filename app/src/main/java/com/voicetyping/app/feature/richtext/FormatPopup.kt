@@ -30,11 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
@@ -71,6 +67,9 @@ fun SelectionFormatPopup(
     if (selection.collapsed) return
     val layout = layoutResult ?: return
     val textLength = layout.layoutInput.text.length
+    val current = state.currentSelectionSpan(baseFontSizeSp)
+    val activeTint = MaterialTheme.colorScheme.primary
+    val idleTint = MaterialTheme.colorScheme.onSurfaceVariant
     if (textLength == 0) return
 
     val density = LocalDensity.current
@@ -105,48 +104,64 @@ fun SelectionFormatPopup(
             ) {
                 IconButton(
                     onClick = {
-                        state.toggleSpan(
-                            same = { (it.fontWeight?.weight ?: 0) >= 600 },
-                            style = { SpanStyle(fontWeight = FontWeight.Bold) },
-                        )
+                        state.applySelectionSpan(baseFontSizeSp) { it.copy(bold = !it.bold) }
                     },
                 ) {
-                    Icon(Icons.Filled.FormatBold, contentDescription = "加粗")
+                    Icon(
+                        Icons.Filled.FormatBold,
+                        contentDescription = "加粗",
+                        tint = if (current.bold) activeTint else idleTint,
+                    )
                 }
                 IconButton(
                     onClick = {
-                        state.toggleSpan(
-                            same = { it.fontStyle == FontStyle.Italic },
-                            style = { SpanStyle(fontStyle = FontStyle.Italic) },
-                        )
+                        state.applySelectionSpan(baseFontSizeSp) { it.copy(italic = !it.italic) }
                     },
                 ) {
-                    Icon(Icons.Filled.FormatItalic, contentDescription = "斜体")
+                    Icon(
+                        Icons.Filled.FormatItalic,
+                        contentDescription = "斜体",
+                        tint = if (current.italic) activeTint else idleTint,
+                    )
                 }
                 IconButton(
                     onClick = {
-                        state.toggleSpan(
-                            same = { it.textDecoration?.contains(TextDecoration.Underline) == true },
-                            style = { SpanStyle(textDecoration = TextDecoration.Underline) },
-                        )
+                        state.applySelectionSpan(baseFontSizeSp) { it.copy(underline = !it.underline) }
                     },
                 ) {
-                    Icon(Icons.Filled.FormatUnderlined, contentDescription = "下划线")
+                    Icon(
+                        Icons.Filled.FormatUnderlined,
+                        contentDescription = "下划线",
+                        tint = if (current.underline) activeTint else idleTint,
+                    )
                 }
                 IconButton(
                     onClick = {
-                        state.toggleSpan(
-                            same = { it.textDecoration?.contains(TextDecoration.LineThrough) == true },
-                            style = { SpanStyle(textDecoration = TextDecoration.LineThrough) },
-                        )
+                        state.applySelectionSpan(baseFontSizeSp) { it.copy(strike = !it.strike) }
                     },
                 ) {
-                    Icon(Icons.Filled.FormatStrikethrough, contentDescription = "删除线")
+                    Icon(
+                        Icons.Filled.FormatStrikethrough,
+                        contentDescription = "删除线",
+                        tint = if (current.strike) activeTint else idleTint,
+                    )
                 }
-                TextButton(onClick = { state.scaleSelectionFontSize(baseFontSizeSp, -0.12f) }) {
+                TextButton(
+                    onClick = {
+                        state.applySelectionSpan(baseFontSizeSp) {
+                            it.copy(sizeScale = (it.sizeScale - 0.12f).coerceIn(0.75f, 2.5f))
+                        }
+                    },
+                ) {
                     Text("A-", style = MaterialTheme.typography.labelLarge)
                 }
-                TextButton(onClick = { state.scaleSelectionFontSize(baseFontSizeSp, 0.12f) }) {
+                TextButton(
+                    onClick = {
+                        state.applySelectionSpan(baseFontSizeSp) {
+                            it.copy(sizeScale = (it.sizeScale + 0.12f).coerceIn(0.75f, 2.5f))
+                        }
+                    },
+                ) {
                     Text("A+", style = MaterialTheme.typography.labelLarge)
                 }
                 for (argb in formatColors) {
@@ -156,7 +171,9 @@ fun SelectionFormatPopup(
                             .size(22.dp)
                             .clip(CircleShape)
                             .background(Color(argb))
-                            .clickable { state.tintSelection(argb) },
+                            .clickable {
+                                state.applySelectionSpan(baseFontSizeSp) { it.copy(colorArgb = argb) }
+                            },
                     )
                 }
                 TextButton(onClick = { state.clearSelectionStyles() }) {

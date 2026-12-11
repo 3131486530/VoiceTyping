@@ -1171,7 +1171,7 @@ private fun ChapterEditor(
                         }
                     },
                     outputTransformation = outputTransformation,
-                    onTextLayout = { textLayoutResult = it },
+                    onTextLayout = { layout -> textLayoutResult = layout },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(
