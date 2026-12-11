@@ -5,28 +5,54 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.voicetyping.app.BuildConfig
+import com.voicetyping.app.data.BookGroup
 import com.voicetyping.app.data.BookMeta
 import com.voicetyping.app.data.BookStore
+import com.voicetyping.app.data.GroupStore
 import com.voicetyping.app.data.update.UpdateChecker
 import com.voicetyping.app.data.update.UpdateException
 import com.voicetyping.app.data.update.UpdateInfo
 import com.voicetyping.app.data.update.UpdateStore
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** 静默检查间隔：同一天内多次进出书架不重复请求。 */
 private const val SILENT_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
+/** 分组筛选里「未分组」的占位 id，不会与真实分组 id 冲突。 */
+const val GROUP_UNGROUPED = "__ungrouped__"
+
 class BookshelfViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = BookStore(app)
+    private val groupStore = GroupStore(app)
     private val updateStore = UpdateStore(app)
     private val updateChecker = UpdateChecker()
 
     private val _books = MutableStateFlow<List<BookMeta>>(emptyList())
     val books: StateFlow<List<BookMeta>> = _books.asStateFlow()
+
+    private val _groups = MutableStateFlow<List<BookGroup>>(emptyList())
+    val groups: StateFlow<List<BookGroup>> = _groups.asStateFlow()
+
+    /** 当前筛选的分组：null = 全部，GROUP_UNGROUPED = 未分组，其余为分组 id。 */
+    private val _selectedGroup = MutableStateFlow<String?>(null)
+    val selectedGroup: StateFlow<String?> = _selectedGroup.asStateFlow()
+
+    /** 按当前筛选过滤后的书目，供列表直接渲染。 */
+    val visibleBooks: StateFlow<List<BookMeta>> =
+        combine(_books, _selectedGroup) { books, group ->
+            when (group) {
+                null -> books
+                GROUP_UNGROUPED -> books.filter { it.groupId == null }
+                else -> books.filter { it.groupId == group }
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
@@ -62,11 +88,73 @@ class BookshelfViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         viewModelScope.launch {
             _loading.value = true
-            _books.value = runCatching { store.listBooks() }.getOrElse {
-                _message.value = "书库读取失败"
-                emptyList()
-            }
+            loadLibrary()
             _loading.value = false
+        }
+    }
+
+    fun selectGroup(groupId: String?) {
+        _selectedGroup.value = groupId
+    }
+
+    fun createGroup(name: String) {
+        viewModelScope.launch {
+            val group = runCatching { groupStore.create(name) }.getOrNull()
+            if (group == null) {
+                _message.value = "分组名为空或已存在"
+                return@launch
+            }
+            _groups.value = runCatching { groupStore.list() }.getOrElse { _groups.value }
+            _selectedGroup.value = group.id
+            _message.value = "已新建分组「${group.name}」"
+        }
+    }
+
+    fun renameGroup(groupId: String, name: String) {
+        viewModelScope.launch {
+            val ok = runCatching { groupStore.rename(groupId, name) }.getOrDefault(false)
+            if (!ok) {
+                _message.value = "改名失败：分组名为空或已存在"
+                return@launch
+            }
+            _groups.value = runCatching { groupStore.list() }.getOrElse { _groups.value }
+            _message.value = "分组已改名"
+        }
+    }
+
+    /** 删除分组：只清分组与关联，作品本身保留并移回未分组。 */
+    fun removeGroup(group: BookGroup) {
+        viewModelScope.launch {
+            val ok = runCatching { groupStore.remove(group.id) }.getOrDefault(false)
+            if (!ok) {
+                _message.value = "删除分组失败"
+                return@launch
+            }
+            try {
+                store.clearGroup(group.id)
+            } catch (error: Exception) {
+                Log.d("Bookshelf", "清理分组关联失败：${error.message}")
+            }
+            if (_selectedGroup.value == group.id) {
+                _selectedGroup.value = null
+            }
+            loadLibrary()
+            _message.value = "已删除分组「${group.name}」，作品移回未分组"
+        }
+    }
+
+    fun moveBook(bookId: String, groupId: String?) {
+        viewModelScope.launch {
+            val ok = runCatching { store.setGroup(bookId, groupId) }.getOrDefault(false)
+            if (!ok) {
+                _message.value = "移动分组失败"
+                return@launch
+            }
+            _books.value = runCatching { store.listBooks() }.getOrElse { _books.value }
+            val name = groupId
+                ?.let { id -> _groups.value.firstOrNull { it.id == id }?.name }
+                ?: "未分组"
+            _message.value = "已移动到「$name」"
         }
     }
 
@@ -105,5 +193,20 @@ class BookshelfViewModel(app: Application) : AndroidViewModel(app) {
 
     fun consumeMessage() {
         _message.value = null
+    }
+
+    /** 书目与分组一起刷新，顺带清理已失效的分组筛选。 */
+    private suspend fun loadLibrary() {
+        _books.value = runCatching { store.listBooks() }.getOrElse {
+            _message.value = "书库读取失败"
+            emptyList()
+        }
+        _groups.value = runCatching { groupStore.list() }.getOrElse { _groups.value }
+        val selected = _selectedGroup.value
+        if (selected != null && selected != GROUP_UNGROUPED &&
+            _groups.value.none { it.id == selected }
+        ) {
+            _selectedGroup.value = null
+        }
     }
 }

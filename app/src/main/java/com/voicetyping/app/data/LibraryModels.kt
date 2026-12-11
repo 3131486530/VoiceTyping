@@ -12,6 +12,22 @@ data class BookMeta(
     val chapterCount: Int = 0,
     val wordCount: Int = 0,
     val deletedAt: Long? = null,
+    /** 所属分组 id；null 表示未分组。 */
+    val groupId: String? = null,
+)
+
+/** 书架分组。书籍通过 BookMeta.groupId 关联，删组不动作品数据。 */
+@Serializable
+data class BookGroup(
+    val id: String,
+    val name: String,
+    val createdAt: Long = 0L,
+)
+
+/** groups.json 的内容。 */
+@Serializable
+data class GroupIndex(
+    val groups: List<BookGroup> = emptyList(),
 )
 
 /** 单章元信息，正文单独存放在 chapters/<chapterId>.txt。 */

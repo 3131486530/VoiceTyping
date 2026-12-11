@@ -129,6 +129,32 @@ class BookStore(context: Context) {
     }
 
     /** 移入回收站。 */
+    /** 把作品移动到指定分组；groupId 为 null 表示移回未分组。 */
+    suspend fun setGroup(bookId: String, groupId: String?): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock false
+            writeIndex(bookId, normalizeIndex(index.copy(book = index.book.copy(groupId = groupId))))
+            true
+        }
+    }
+
+    /** 分组被删除时把组内作品统一移回未分组，返回受影响作品数。 */
+    suspend fun clearGroup(groupId: String): Int = withContext(Dispatchers.IO) {
+        lock.withLock {
+            var moved = 0
+            readAllIndexes().forEach { index ->
+                if (index.book.groupId == groupId) {
+                    writeIndex(
+                        index.book.id,
+                        normalizeIndex(index.copy(book = index.book.copy(groupId = null))),
+                    )
+                    moved++
+                }
+            }
+            moved
+        }
+    }
+
     suspend fun trashBook(bookId: String): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
             val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock false
