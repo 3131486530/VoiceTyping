@@ -3,12 +3,108 @@ package com.voicetyping.app.feature.richtext
 import androidx.compose.foundation.text.input.ExpandPolicy
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+
+/** 段首缩进用的两个全角空格：真实字符，落盘、导出、阅读器都按字符算。 */
+const val FIRST_LINE_INDENT = "\u3000\u3000"
+
+private fun isIndentBlank(c: Char): Boolean = c == ' ' || c == '\u3000' || c == '\t'
+
+/** 逐段补段首缩进：空行跳过，段首已有空白的不重复加，避免叠成四字缩进。 */
+fun String.withFirstLineIndent(): String {
+    if (isEmpty()) return this
+    val sb = StringBuilder(length + 16)
+    var i = 0
+    while (true) {
+        val nl = indexOf('\n', i)
+        val end = if (nl < 0) length else nl
+        if (end > i && !isIndentBlank(this[i]) && !startsWith(FIRST_LINE_INDENT, i)) {
+            sb.append(FIRST_LINE_INDENT)
+        }
+        sb.append(this, i, end)
+        if (nl < 0) break
+        sb.append('\n')
+        i = nl + 1
+    }
+    return sb.toString()
+}
+
+/** 摘掉段首那一组缩进，开关关掉时用。 */
+fun String.stripFirstLineIndent(): String {
+    if (isEmpty()) return this
+    val sb = StringBuilder(length)
+    var i = 0
+    while (true) {
+        val nl = indexOf('\n', i)
+        val end = if (nl < 0) length else nl
+        if (startsWith(FIRST_LINE_INDENT, i) && end >= i + FIRST_LINE_INDENT.length) {
+            sb.append(this, i + FIRST_LINE_INDENT.length, end)
+        } else {
+            sb.append(this, i, end)
+        }
+        if (nl < 0) break
+        sb.append('\n')
+        i = nl + 1
+    }
+    return sb.toString()
+}
+
+/**
+ * 让整篇正文的段首缩进与开关一致。缩进是真实字符，光标、换行、行高都按字符算，
+ * 所以光标一定落在缩进之后，退格也只能删到正文，不会再出现"显示缩进但光标在段首"。
+ */
+fun TextFieldState.normalizeFirstLineIndent(enabled: Boolean): Boolean {
+    val current = text.toString()
+    val target = if (enabled) current.withFirstLineIndent() else current.stripFirstLineIndent()
+    if (target == current) return false
+    val caret = selection.start
+    edit {
+        replace(0, length, target)
+        selection = TextRange(caret.coerceIn(0, length))
+    }
+    return true
+}
+
+/**
+ * 回车后给新段落补上缩进。只在本次变更真正插入了换行时动手，
+ * 已经有缩进的段落一律跳过（粘贴带缩进的文本不会叠）。
+ */
+fun TextFieldBuffer.applyFirstLineIndentAfterEnter(before: String, indent: String = FIRST_LINE_INDENT): Boolean {
+    if (indent.isEmpty()) return false
+    val now = asCharSequence().toString()
+    if (now.length <= before.length || now.indexOf('\n') < 0) return false
+    var common = 0
+    val min = minOf(before.length, now.length)
+    while (common < min && before[common] == now[common]) common++
+    val insertPoints = ArrayList<Int>(2)
+    var i = common
+    while (i < now.length) {
+        if (now[i] == '\n') {
+            val start = i + 1
+            val hasIndent = start + indent.length <= now.length &&
+                now.regionMatches(start, indent, 0, indent.length)
+            if (!hasIndent) insertPoints.add(start)
+        }
+        i++
+    }
+    if (insertPoints.isEmpty()) return false
+    val sel = selection
+    var shift = 0
+    for (pos in insertPoints.asReversed()) {
+        replace(pos, pos, indent)
+        if (sel.collapsed && sel.start >= pos) shift += indent.length
+    }
+    if (sel.collapsed) {
+        selection = TextRange((sel.start + shift).coerceIn(0, length))
+    }
+    return true
+}
 
 /** 一段需要着色的区间（对话高亮、自定义词库），只参与显示层渲染。 */
 class TextTint(val start: Int, val end: Int, val color: Color)

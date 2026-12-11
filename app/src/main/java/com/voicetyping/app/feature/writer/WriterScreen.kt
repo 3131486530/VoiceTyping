@@ -83,7 +83,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,7 +103,10 @@ import com.voicetyping.app.feature.richtext.AutoStyleConfig
 import com.voicetyping.app.feature.richtext.SelectionFormatPopup
 import com.voicetyping.app.feature.richtext.TextTint
 import com.voicetyping.app.feature.richtext.autoOutputTransformation
+import com.voicetyping.app.feature.richtext.FIRST_LINE_INDENT
 import com.voicetyping.app.feature.richtext.collectRichBody
+import com.voicetyping.app.feature.richtext.applyFirstLineIndentAfterEnter
+import com.voicetyping.app.feature.richtext.normalizeFirstLineIndent
 import com.voicetyping.app.feature.richtext.restoreRichBody
 import com.voicetyping.app.feature.namegen.NameGenSheet
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -113,7 +115,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
 import java.util.concurrent.atomic.AtomicReference
@@ -1057,6 +1063,8 @@ private fun ChapterEditor(
     }
     val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }
 
+    LaunchedEffect(layout.firstLineIndentEnabled) { syncFirstLineIndent() }
+
     // 选区出现就浮出格式条，收起自动隐藏
     LaunchedEffect(fieldState) {
         snapshotFlow { fieldState.selection }.collect { selection ->
@@ -1064,6 +1072,15 @@ private fun ChapterEditor(
         }
     }
 
+    // 缩进是真实字符：切章、外部改写、开关切换后整篇对齐一次，
+    // 光标落在缩进之后，正文里也确实是两个全角空格。
+    val syncFirstLineIndent: () -> Unit = {
+        if (fieldState.normalizeFirstLineIndent(layout.firstLineIndentEnabled)) {
+            lastReported = fieldState.text.toString()
+            previousText.set(lastReported)
+            onBodyChange(fieldState.collectRichBody(fontSizeSp))
+        }
+    }
     // 切章 / 导入：整章连同样式一起恢复，正文与样式在同一个 edit 事务里提交
     LaunchedEffect(richBody) {
         val current = fieldState.text.toString()
@@ -1072,6 +1089,7 @@ private fun ChapterEditor(
         lastReported = richBody.text
         fieldState.restoreRichBody(richBody, fontSizeSp)
         previousText.set(richBody.text)
+        syncFirstLineIndent()
     }
     // 外部改写（段落整理、查找替换）：旧样式区间已对不上新正文，直接退回纯文本
     LaunchedEffect(text) {
@@ -1081,6 +1099,7 @@ private fun ChapterEditor(
         lastReported = text
         fieldState.restoreRichBody(RichBody(text), fontSizeSp)
         previousText.set(text)
+        syncFirstLineIndent()
     }
     // 跳转定位：正文同步完成后再落光标，避免定位到旧文本
     LaunchedEffect(caretTarget, text) {
@@ -1110,19 +1129,11 @@ private fun ChapterEditor(
         }
     }
 
-    // 段首缩进交给段落样式：整段首行跟着一起右移，光标、换行测量、空段落行高
-    // 都在同一条排版路径上，光标一进段首就停在缩进之后，也不用往正文里塞字符。
-    val bodyParagraphStyle = if (layout.firstLineIndentEnabled) {
-        ParagraphStyle(textIndent = TextIndent(firstLine = (fontSizeSp * 2f).sp))
-    } else {
-        ParagraphStyle.Default
-    }
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
         color = MaterialTheme.colorScheme.onBackground,
         fontSize = fontSizeSp.sp,
         lineHeight = (fontSizeSp * lineHeightScale).sp,
         letterSpacing = layout.letterSpacingSp.sp,
-        paragraphStyle = bodyParagraphStyle,
     )
     val titleColor = if (layout.chapterTitleColorArgb == 0) {
         MaterialTheme.colorScheme.onBackground
@@ -1170,11 +1181,20 @@ private fun ChapterEditor(
                         state = fieldState,
                         // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
                         // 也不会出现"先一帧纯文本再补样式"的闪烁。
-                        inputTransformation = remember(lineBreakSymbols, layout.pairJumpEnabled) {
+                        inputTransformation = remember(
+                            lineBreakSymbols,
+                            layout.pairJumpEnabled,
+                            layout.firstLineIndentEnabled,
+                        ) {
                             InputTransformation {
                                 // 回车先按"跳出符号对 / 有序列表接序"处理；样式由渲染层生成，
                                 // 这里不再重建 span，输入事务保持轻量。
-                                applySmartLineBreak(previousText.get(), lineBreakSymbols, layout.pairJumpEnabled)
+                                val before = previousText.get()
+                                applySmartLineBreak(before, lineBreakSymbols, layout.pairJumpEnabled)
+                                // 换行落地后立刻补段首缩进，光标随之落在缩进之后
+                                if (layout.firstLineIndentEnabled) {
+                                    applyFirstLineIndentAfterEnter(before)
+                                }
                                 previousText.set(asCharSequence().toString())
                             }
                         },
@@ -1187,7 +1207,35 @@ private fun ChapterEditor(
                                 end = sidePadding,
                                 top = contentTopPadding,
                                 bottom = bottomPadding,
-                            ),
+                            )
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                if (event.key != Key.Backspace) return@onPreviewKeyEvent false
+                                if (fieldState.composition != null) return@onPreviewKeyEvent false
+                                val sel = fieldState.selection
+                                if (!sel.collapsed) return@onPreviewKeyEvent false
+                                val caret = sel.start
+                                if (caret <= 0) return@onPreviewKeyEvent false
+                                val body = fieldState.text.toString()
+                                val segmentStart = body.lastIndexOf('\n', caret - 1) + 1
+                                // 光标停在段首缩进里、这一段还没写正文：整段并回上一段末尾，
+                                // 不再一个个吞掉缩进字符
+                                if (segmentStart > 0 &&
+                                    caret - segmentStart <= FIRST_LINE_INDENT.length &&
+                                    (segmentStart until caret).all {
+                                        val c = body[it]
+                                        c == ' ' || c == '\u3000' || c == '\t'
+                                    }
+                                ) {
+                                    val from = segmentStart - 1
+                                    fieldState.edit {
+                                        replace(from, caret, "")
+                                        selection = TextRange(from)
+                                    }
+                                    return@onPreviewKeyEvent true
+                                }
+                                false
+                            },
                         textStyle = bodyStyle,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         scrollState = scrollState,
@@ -1274,7 +1322,7 @@ private fun ChapterEditor(
                                 end = sidePadding,
                                 top = contentTopPadding,
                                 bottom = bottomPadding,
-                            ),
+                            )
                     ) {
                         if (clearTop > 0f) {
                             drawRect(
