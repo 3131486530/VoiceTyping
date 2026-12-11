@@ -51,7 +51,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -184,22 +183,18 @@ fun BookshelfScreen(
                                 modifier = Modifier.padding(end = 8.dp),
                             )
                         }
+                        IconButton(
+                            onClick = {
+                                newTitle = ""
+                                creating = true
+                            },
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "新建作品")
+                        }
                         IconButton(onClick = onOpenTools) {
                             Icon(Icons.Outlined.Widgets, contentDescription = "工具")
                         }
                     },
-                )
-            }
-        },
-        floatingActionButton = {
-            if (!selectionMode) {
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        newTitle = ""
-                        creating = true
-                    },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text("新建作品") },
                 )
             }
         },

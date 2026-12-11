@@ -34,8 +34,6 @@ private val mdToolEntries = listOf(
     MdToolEntry(MdAction.Italic, "I", italic = true),
     MdToolEntry(MdAction.Strike, "S", strike = true),
     MdToolEntry(MdAction.Heading1, "H1"),
-    MdToolEntry(MdAction.Heading2, "H2"),
-    MdToolEntry(MdAction.Heading3, "H3"),
     MdToolEntry(MdAction.OrderedList, "有序"),
     MdToolEntry(MdAction.Divider, "分隔"),
 )

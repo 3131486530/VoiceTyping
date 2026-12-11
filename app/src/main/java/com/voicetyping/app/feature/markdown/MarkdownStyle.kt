@@ -133,6 +133,16 @@ object MarkdownStyler {
         val paragraphs = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
 
         private val markerStyle = SpanStyle(color = palette.muted)
+
+        /**
+         * 分隔线（--- / *** / ___）单独成行时，整行加删除线并拉大字距，
+         * 视觉上是一条横贯的线，而不是三个不起眼的短横。
+         */
+        private val dividerStyle = SpanStyle(
+            color = palette.muted,
+            textDecoration = TextDecoration.LineThrough,
+            letterSpacing = 12.sp,
+        )
         private val boldStyle = SpanStyle(fontWeight = FontWeight.Bold)
         private val italicStyle = SpanStyle(fontStyle = FontStyle.Italic)
         private val strikeStyle = SpanStyle(textDecoration = TextDecoration.LineThrough)
@@ -166,7 +176,7 @@ object MarkdownStyler {
             val to = end.coerceIn(from, text.length)
             if (to <= from) return
             spans.add(AnnotatedString.Range(style, from, to))
-            if (style === markerStyle) {
+            if (style === markerStyle || style === dividerStyle) {
                 if (markerRanges.isNotEmpty() && from < markerRanges.last().first) markersSorted = false
                 markerRanges.add(from until to)
             }
@@ -213,7 +223,8 @@ object MarkdownStyler {
             }
 
             if (isDivider(trimmed)) {
-                span(lineStart, lineEnd, markerStyle)
+                if (contentStart > lineStart) span(lineStart, contentStart, markerStyle)
+                span(contentStart, lineEnd, dividerStyle)
                 return
             }
 

@@ -34,7 +34,7 @@ class SettingsStore(context: Context) {
 
     /** 是否左对齐；false 表示居中 */
     var chapterTitleLeftAligned: Boolean
-        get() = prefs.getBoolean(KEY_TITLE_LEFT_ALIGNED, false)
+        get() = prefs.getBoolean(KEY_TITLE_LEFT_ALIGNED, true)
         set(value) {
             prefs.edit().putBoolean(KEY_TITLE_LEFT_ALIGNED, value).apply()
         }
@@ -75,7 +75,7 @@ class SettingsStore(context: Context) {
         }
 
     var paragraphCharIndent: Boolean
-        get() = prefs.getBoolean(KEY_CHAR_INDENT, false)
+        get() = prefs.getBoolean(KEY_CHAR_INDENT, true)
         set(value) {
             prefs.edit().putBoolean(KEY_CHAR_INDENT, value).apply()
         }
@@ -299,8 +299,8 @@ class SettingsStore(context: Context) {
         const val DEFAULT_LETTER_SPACING = 0.7f
 
         const val DEFAULT_TOP_MARGIN = 0f
-        const val DEFAULT_HORIZONTAL_MARGIN = 8.5f
-        const val DEFAULT_BOTTOM_MARGIN = 40f
+        const val DEFAULT_HORIZONTAL_MARGIN = 6f
+        const val DEFAULT_BOTTOM_MARGIN = 0f
 
         const val MIN_TITLE_FONT_SIZE = 12f
         const val MAX_TITLE_FONT_SIZE = 48f

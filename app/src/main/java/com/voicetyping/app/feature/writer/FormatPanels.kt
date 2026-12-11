@@ -68,7 +68,7 @@ data class LayoutOptions(
     val showChapterTitle: Boolean = true,
     val chapterTitleTopMarginDp: Float = 0f,
     val chapterTitleFontSizeSp: Float = SettingsStore.DEFAULT_TITLE_FONT_SIZE,
-    val chapterTitleLeftAligned: Boolean = false,
+    val chapterTitleLeftAligned: Boolean = true,
     val chapterTitleColorArgb: Int = SettingsStore.DEFAULT_TITLE_COLOR,
     val scrollbarAlwaysVisible: Boolean = false,
     val focusModeEnabled: Boolean = false,
@@ -314,20 +314,6 @@ fun LayoutFormatSheet(
                 onCheckedChange = { value ->
                     update { it.copy(firstLineIndentEnabled = value) }
                 },
-            )
-            SwitchRow(
-                label = "使用空格缩进",
-                checked = layout.fullWidthSpaceIndentEnabled,
-                enabled = layout.firstLineIndentEnabled,
-                onCheckedChange = { value ->
-                    update { it.copy(fullWidthSpaceIndentEnabled = value) }
-                },
-            )
-            Text(
-                "打开后整理正文时用全角空格缩进，关闭用制表符",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp),
             )
             SwitchRow(
                 label = "自动空行",
