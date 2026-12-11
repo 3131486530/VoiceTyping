@@ -56,10 +56,6 @@ class ReaderTtsController(context: Context) {
             }
         }
 
-        override fun onError(utteranceId: String?) {
-            mainHandler.post { onFinished?.invoke() }
-        }
-
         override fun onError(utteranceId: String?, errorCode: Int) {
             mainHandler.post { onFinished?.invoke() }
         }
