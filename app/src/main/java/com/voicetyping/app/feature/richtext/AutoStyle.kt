@@ -119,7 +119,7 @@ class TextTint(val start: Int, val end: Int, val color: Color)
 
 data class AutoStyleConfig(
     val fontSizeSp: Float = 16f,
-    val leadEnabled: Boolean = false,
+    val leadEnabled: Boolean = true,
     val tints: List<TextTint> = emptyList(),
 )
 
@@ -176,7 +176,7 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
     }
 }
 
-/** 光标所在段是否缺缩进（段里有正文但段首不是恰好两个全角空格）。 */
+/** 光标所在段是否缺缩进（空段落也算缺：段首就该缩进，光标直接落在缩进之后）。 */
 fun TextFieldState.paragraphIndentMissing(indent: String = FIRST_LINE_INDENT): Boolean {
     val sel = selection
     if (!sel.collapsed) return false
@@ -185,17 +185,16 @@ fun TextFieldState.paragraphIndentMissing(indent: String = FIRST_LINE_INDENT): B
     while (start > 0 && t[start - 1] != '\n') start--
     var blankEnd = start
     while (blankEnd < t.length && isIndentBlank(t[blankEnd])) blankEnd++
-    // 空段落（段内没有正文）不补，避免在空行上留下空白
-    if (blankEnd >= t.length || t[blankEnd] == '\n') return false
     if (blankEnd - start == indent.length && t.length >= start + indent.length) {
-        return t.substring(start, start + indent.length) != indent
+        return t.subSequence(start, start + indent.length).toString() != indent
     }
     return true
 }
 
 /**
- * 就地给光标所在段补上缩进。新章节第一段没有"回车"动作，
- * 靠 [applyFirstLineIndentAfterEnter] 永远覆盖不到，用这个补第一段。
+ * 就地给光标所在段补上缩进。新章节第一段、回车产生的空段都没有"正文内容"，
+ * 也走不到 [applyFirstLineIndentAfterEnter]，这里统一兜住：不管段里有字没字，
+ * 只要段首不是恰好一组缩进就补齐，光标跟着落到缩进之后，一进章节就是缩进起笔。
  */
 fun TextFieldBuffer.ensureParagraphIndent(indent: String = FIRST_LINE_INDENT): Boolean {
     if (indent.isEmpty()) return false
@@ -206,9 +205,8 @@ fun TextFieldBuffer.ensureParagraphIndent(indent: String = FIRST_LINE_INDENT): B
     while (start > 0 && text[start - 1] != '\n') start--
     var blankEnd = start
     while (blankEnd < length && isIndentBlank(text[blankEnd])) blankEnd++
-    if (blankEnd >= length || text[blankEnd] == '\n') return false
     if (blankEnd - start == indent.length && text.length >= start + indent.length &&
-        text.substring(start, start + indent.length) == indent
+        text.subSequence(start, start + indent.length).toString() == indent
     ) {
         return false
     }

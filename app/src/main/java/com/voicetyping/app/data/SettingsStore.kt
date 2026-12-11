@@ -169,7 +169,7 @@ class SettingsStore(context: Context) {
 
     /** 句子首字加粗放大：每句第一个可见字符加粗并放大一档 */
     var sentenceLeadEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SENTENCE_LEAD, false)
+        get() = prefs.getBoolean(KEY_SENTENCE_LEAD, true)
         set(value) {
             prefs.edit().putBoolean(KEY_SENTENCE_LEAD, value).apply()
         }

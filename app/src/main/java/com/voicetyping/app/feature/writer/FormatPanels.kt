@@ -72,7 +72,7 @@ data class LayoutOptions(
     val chapterTitleColorArgb: Int = SettingsStore.DEFAULT_TITLE_COLOR,
     val scrollbarAlwaysVisible: Boolean = false,
     val focusModeEnabled: Boolean = false,
-    val sentenceLeadEnabled: Boolean = false,
+    val sentenceLeadEnabled: Boolean = true,
     val pairJumpEnabled: Boolean = true,
     val firstLineIndentEnabled: Boolean = true,
     val quickInputVisible: Boolean = true,

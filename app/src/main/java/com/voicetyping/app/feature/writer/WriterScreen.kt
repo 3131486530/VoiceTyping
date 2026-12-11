@@ -1075,7 +1075,14 @@ private fun ChapterEditor(
     // 缩进是真实字符：切章、外部改写、开关切换后整篇对齐一次，
     // 光标落在缩进之后，正文里也确实是两个全角空格。
     val syncFirstLineIndent: () -> Unit = {
-        if (fieldState.normalizeFirstLineIndent(layout.firstLineIndentEnabled)) {
+        var changed = fieldState.normalizeFirstLineIndent(layout.firstLineIndentEnabled)
+        // 空章节没有可对齐的正文，normalize 会原样返回；这里直接给光标所在段
+        // 补一组缩进，保证一进章节光标就落在缩进之后，是缩进起笔而不是顶格起笔。
+        if (!changed && layout.firstLineIndentEnabled && fieldState.paragraphIndentMissing()) {
+            fieldState.edit { ensureParagraphIndent() }
+            changed = true
+        }
+        if (changed) {
             lastReported = fieldState.text.toString()
             previousText.set(lastReported)
             onBodyChange(fieldState.collectRichBody(fontSizeSp))
