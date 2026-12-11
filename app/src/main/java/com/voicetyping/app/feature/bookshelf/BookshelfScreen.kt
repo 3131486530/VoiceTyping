@@ -36,10 +36,9 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.SelectAll
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,9 +84,7 @@ import com.voicetyping.app.ui.formatWordCount
 @Composable
 fun BookshelfScreen(
     onOpenBook: (String) -> Unit,
-    onOpenTrash: () -> Unit,
-    onOpenStats: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenTools: () -> Unit,
     onOpenAbout: () -> Unit,
     viewModel: BookshelfViewModel = viewModel(),
 ) {
@@ -175,14 +172,8 @@ fun BookshelfScreen(
                                 modifier = Modifier.padding(end = 8.dp),
                             )
                         }
-                        IconButton(onClick = onOpenStats) {
-                            Icon(Icons.Outlined.Insights, contentDescription = "码字统计")
-                        }
-                        IconButton(onClick = onOpenTrash) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "回收站")
-                        }
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Outlined.Settings, contentDescription = "设置")
+                        IconButton(onClick = onOpenTools) {
+                            Icon(Icons.Outlined.Widgets, contentDescription = "工具")
                         }
                     },
                 )

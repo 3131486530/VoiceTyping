@@ -9,12 +9,14 @@ import androidx.navigation.navArgument
 import com.voicetyping.app.feature.board.BoardListScreen
 import com.voicetyping.app.feature.board.BoardScreen
 import com.voicetyping.app.feature.bookshelf.BookshelfScreen
+import com.voicetyping.app.feature.help.HelpScreen
 import com.voicetyping.app.feature.importer.ImportScreen
 import com.voicetyping.app.feature.outline.OutlineScreen
 import com.voicetyping.app.feature.reader.ReaderScreen
 import com.voicetyping.app.feature.settings.SettingsScreen
 import com.voicetyping.app.feature.sync.SyncScreen
 import com.voicetyping.app.feature.stats.StatsScreen
+import com.voicetyping.app.feature.tools.ToolsScreen
 import com.voicetyping.app.feature.trash.TrashScreen
 import com.voicetyping.app.feature.update.AboutScreen
 import com.voicetyping.app.feature.writer.WriterScreen
@@ -26,6 +28,8 @@ private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_IMPORT = "import"
 private const val ROUTE_SYNC = "sync"
 private const val ROUTE_ABOUT = "about"
+private const val ROUTE_TOOLS = "tools"
+private const val ROUTE_HELP = "help"
 private const val ARG_BOOK_ID = "bookId"
 private const val ARG_CHAPTER_ID = "chapterId"
 private const val ARG_DOC_ID = "docId"
@@ -57,11 +61,23 @@ fun VoiceTypingApp() {
         composable(ROUTE_BOOKSHELF) {
             BookshelfScreen(
                 onOpenBook = { bookId -> navController.navigate(writerRoute(bookId)) },
+                onOpenTools = { navController.navigate(ROUTE_TOOLS) },
+                onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
+            )
+        }
+        composable(ROUTE_TOOLS) {
+            ToolsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenSync = { navController.navigate(ROUTE_SYNC) },
                 onOpenTrash = { navController.navigate(ROUTE_TRASH) },
                 onOpenStats = { navController.navigate(ROUTE_STATS) },
+                onOpenHelp = { navController.navigate(ROUTE_HELP) },
                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
                 onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
             )
+        }
+        composable(ROUTE_HELP) {
+            HelpScreen(onBack = { navController.popBackStack() })
         }
         composable(ROUTE_SETTINGS) {
             SettingsScreen(
