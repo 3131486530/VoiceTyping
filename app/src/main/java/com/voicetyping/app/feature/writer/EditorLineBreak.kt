@@ -35,10 +35,10 @@ internal fun TextFieldBuffer.applySmartLineBreak(before: String, symbols: List<P
     var head = 0; while(head < before.length && before[head] == after[head]) head++
     var tail = 0; while(tail < before.length - head && before[before.length - 1 - tail] == after[after.length - 1 - tail]) { tail++ }
     val insertedStart = head; val insertedEnd = after.length - tail
-    val inserted = after.substring(insertedStart, insertedEnd)
-    if (inserted != "\n" && inserted != "\r\n" && inserted != "\r") return false
+    val insertedPiece = after.substring(insertedStart, insertedEnd)
+    if (insertedPiece != "\n" && insertedPiece != "\r\n" && insertedPiece != "\r") return false
     // 双字符换行归一成单个换行，保证一次回车只前进一行
-    if (inserted.length > 1) replace(insertedStart, insertedEnd, "\n")
+    if (insertedPiece.length > 1) replace(insertedStart, insertedEnd, "\n")
     val breakAt = insertedStart
     val jump = if (pairJump) pairJumpTarget(before, breakAt, symbols) else null
     if (jump != null) { replace(breakAt, breakAt + 1, ""); selection = TextRange(jump.coerceAtMost(length)); return true }
