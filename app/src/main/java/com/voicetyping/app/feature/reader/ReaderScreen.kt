@@ -5,9 +5,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -340,48 +337,21 @@ fun ReaderScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     // 手势在 padding 之前：事件坐标与段落的 boundsInParent
-                                    // 都相对页面原点，纵向比较才不会差出一个上边距
+                                    // 都相对页面原点，纵向比较才不会差出一个上边距。
+                                    // 轻触与长按必须放在同一个识别器里。
+                                    // 拆成两个 pointerInput 节点会抢同一串指针事件：
+                                    // 轻触手势在 Main 阶段消费按下后，长按检测会在 Final 阶段
+                                    // 看到"已被消费"而自我取消，面板因此永远不弹。
                                     .pointerInput(pageIndex) {
-                                        detectTapGestures { offset ->
-                                            val width = size.width.toFloat()
-                                            when {
-                                                offset.x > width * 0.72f -> {
-                                                    if (pageIndex < pagerState.pageCount - 1) {
-                                                        scope.launch {
-                                                            pagerState.animateScrollToPage(pageIndex + 1)
-                                                        }
-                                                    } else {
-                                                        viewModel.nextChapter()
-                                                    }
-                                                }
-                                                offset.x < width * 0.28f -> {
-                                                    if (pageIndex > 0) {
-                                                        scope.launch {
-                                                            pagerState.animateScrollToPage(pageIndex - 1)
-                                                        }
-                                                    } else {
-                                                        viewModel.previousChapter()
-                                                    }
-                                                }
-                                                else -> showBars = !showBars
-                                            }
-                                        }
-                                    }
-                                    .pointerInput(pageIndex) {
-                                        // 长按识别放在内层：Main 阶段先于轻触手势拿到事件，
-                                        // 命中段落才消费，轻触与翻页拖动照旧
-                                        awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                            val longPress = awaitLongPressOrCancellation(down.id)
-                                            if (longPress != null) {
-                                                longPress.consume()
+                                        detectTapGestures(
+                                            onLongPress = { offset ->
                                                 val entries = pageRects.entries
-                                                val y = down.position.y
+                                                val y = offset.y
                                                 val top = entries.minOfOrNull { it.value.top }
                                                 val bottom = entries.maxOfOrNull { it.value.bottom }
                                                 val margin = 12.dp.toPx()
-                                                // 长按落在正文区（含段间空隙）才算段落长按，
-                                                // 标题与留白处保持静默，不误弹面板
+                                                // 只有按在正文区（含段间空隙）才认作段落长按，
+                                                // 标题与页面留白保持静默
                                                 if (top != null && bottom != null &&
                                                     y >= top - margin && y <= bottom + margin
                                                 ) {
@@ -398,8 +368,32 @@ fun ReaderScreen(
                                                         longPressParagraph = hit
                                                     }
                                                 }
-                                            }
-                                        }
+                                            },
+                                            onTap = { offset ->
+                                                val width = size.width.toFloat()
+                                                when {
+                                                    offset.x > width * 0.72f -> {
+                                                        if (pageIndex < pagerState.pageCount - 1) {
+                                                            scope.launch {
+                                                                pagerState.animateScrollToPage(pageIndex + 1)
+                                                            }
+                                                        } else {
+                                                            viewModel.nextChapter()
+                                                        }
+                                                    }
+                                                    offset.x < width * 0.28f -> {
+                                                        if (pageIndex > 0) {
+                                                            scope.launch {
+                                                                pagerState.animateScrollToPage(pageIndex - 1)
+                                                            }
+                                                        } else {
+                                                            viewModel.previousChapter()
+                                                        }
+                                                    }
+                                                    else -> showBars = !showBars
+                                                }
+                                            },
+                                        )
                                     }
                                     .padding(
                                         horizontal = ReaderHorizontalPadding,
