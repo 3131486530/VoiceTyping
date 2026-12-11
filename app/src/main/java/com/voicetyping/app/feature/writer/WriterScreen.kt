@@ -97,6 +97,10 @@ import com.voicetyping.app.data.SensitiveWordStore
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import com.voicetyping.app.feature.markdown.MarkdownStyler
+import com.voicetyping.app.feature.markdown.MarkdownToolbar
+import com.voicetyping.app.feature.markdown.MdPalette
 import com.voicetyping.app.feature.namegen.NameGenSheet
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -586,6 +590,12 @@ fun WriterScreen(
                     onCycleCorner = { wordCorner = (wordCorner + 1) % wordCorners.size },
                 )
             }
+            }
+            if (currentChapter != null) {
+                MarkdownToolbar(
+                    state = fieldState,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             if (layout.quickInputVisible) {
                 QuickInputBar(
@@ -1115,6 +1125,26 @@ private fun ChapterEditor(
         MaterialTheme.colorScheme.onBackground
     } else {
         Color(layout.chapterTitleColorArgb)
+    }
+
+    // Markdown 所见即所得：正文变化后重算样式并写回输入框，正文本身仍是 Markdown 原文。
+    val colorScheme = MaterialTheme.colorScheme
+    val mdPalette = remember(colorScheme) {
+        MdPalette(
+            accent = colorScheme.primary,
+            muted = colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            codeBackground = colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        )
+    }
+    val mdLineHeight = bodyStyle.lineHeight
+    LaunchedEffect(fieldState, mdPalette, mdLineHeight) {
+        snapshotFlow { fieldState.text.toString() }.collectLatest { value ->
+            if (value.isEmpty()) return@collectLatest
+            // 输入法还在组合时先不动样式，避免打断候选词上屏
+            delay(160)
+            if (fieldState.composition != null) return@collectLatest
+            MarkdownStyler.applyTo(fieldState, MarkdownStyler.style(value, mdPalette, mdLineHeight))
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {

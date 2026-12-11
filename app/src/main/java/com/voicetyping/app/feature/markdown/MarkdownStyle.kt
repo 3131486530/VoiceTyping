@@ -1,0 +1,351 @@
+package com.voicetyping.app.feature.markdown
+
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+
+/** 实时渲染要用的颜色，全部由调用方按主题传入，样式层不直接读 MaterialTheme。 */
+data class MdPalette(
+    val accent: Color,
+    val muted: Color,
+    val codeBackground: Color,
+)
+
+/** 一次解析得到的样式集合，可交给 TextFieldState（编辑态）或 AnnotatedString（展示态）。 */
+data class MdStyledText(
+    val spans: List<AnnotatedString.Range<SpanStyle>> = emptyList(),
+    val paragraphs: List<AnnotatedString.Range<ParagraphStyle>> = emptyList(),
+)
+
+/**
+ * Markdown 实时渲染：把正文里的标记解析成字符级／段落级样式，直接写进 TextFieldState。
+ *
+ * 正文始终以 Markdown 原文保存，样式只是渲染结果，因此不存在"隐藏格式状态需要回写"的问题：
+ * 用户在编辑器里看到的就是加粗、斜体、删除线、等宽代码、标题配色与淡化后的标记符号。
+ */
+object MarkdownStyler {
+
+    /** 超长章节不做逐字符解析，避免输入时掉帧。 */
+    private const val MAX_STYLED_LENGTH = 60000
+
+    fun style(text: String, palette: MdPalette, baseLineHeight: TextUnit): MdStyledText {
+        if (text.isEmpty() || text.length > MAX_STYLED_LENGTH) return MdStyledText()
+        val builder = StyleBuilder(text, palette, baseLineHeight)
+        builder.walk()
+        return MdStyledText(builder.spans, builder.paragraphs)
+    }
+
+    /**
+     * 把样式写回输入框：先清掉上一轮样式，再按新文本重新铺。
+     * 只改样式不动文本，因此不会触发文本变更回调，也不会移动光标。
+     */
+    fun applyTo(state: TextFieldState, styled: MdStyledText) {
+        state.edit {
+            if (length == 0) return@edit
+            val full = TextRange(0, length)
+            getSpanStyles(full).forEach { removeStyle(it) }
+            getParagraphStyles(full).forEach { removeStyle(it) }
+
+            fun putSpan(start: Int, end: Int, style: SpanStyle) {
+                val from = start.coerceIn(0, length)
+                val to = end.coerceIn(from, length)
+                if (to > from) addStyle(style, from, to)
+            }
+
+            fun putParagraph(start: Int, end: Int, style: ParagraphStyle) {
+                val from = start.coerceIn(0, length)
+                val to = end.coerceIn(from, length)
+                if (to > from) addStyle(style, from, to)
+            }
+
+            styled.spans.forEach { putSpan(it.start, it.end, it.item) }
+            styled.paragraphs.forEach { putParagraph(it.start, it.end, it.item) }
+        }
+    }
+
+    private class StyleBuilder(
+        private val text: String,
+        private val palette: MdPalette,
+        private val baseLineHeight: TextUnit,
+    ) {
+        val spans = mutableListOf<AnnotatedString.Range<SpanStyle>>()
+        val paragraphs = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
+
+        private val markerStyle = SpanStyle(color = palette.muted)
+        private val boldStyle = SpanStyle(fontWeight = FontWeight.Bold)
+        private val italicStyle = SpanStyle(fontStyle = FontStyle.Italic)
+        private val strikeStyle = SpanStyle(textDecoration = TextDecoration.LineThrough)
+        private val codeStyle = SpanStyle(
+            fontFamily = FontFamily.Monospace,
+            color = palette.accent,
+            background = palette.codeBackground,
+        )
+        private val blockCodeStyle = SpanStyle(fontFamily = FontFamily.Monospace, color = palette.accent)
+        private val linkStyle = SpanStyle(color = palette.accent, textDecoration = TextDecoration.Underline)
+        private val quoteStyle = SpanStyle(color = palette.muted)
+        private val listMarkerStyle = SpanStyle(color = palette.accent, fontWeight = FontWeight.Bold)
+
+        private var openFence: String? = null
+
+        fun span(start: Int, end: Int, style: SpanStyle) {
+            val from = start.coerceIn(0, text.length)
+            val to = end.coerceIn(from, text.length)
+            if (to > from) spans.add(AnnotatedString.Range(style, from, to))
+        }
+
+        fun walk() {
+            var lineStart = 0
+            while (lineStart <= text.length) {
+                val newline = text.indexOf('\n', lineStart)
+                val lineEnd = if (newline < 0) text.length else newline
+                styleLine(lineStart, lineEnd)
+                if (newline < 0) break
+                lineStart = newline + 1
+            }
+        }
+
+        private fun styleLine(lineStart: Int, lineEnd: Int) {
+            val line = text.substring(lineStart, lineEnd)
+            val trimmed = line.trimStart()
+            if (trimmed.isEmpty()) return
+            val indent = line.length - trimmed.length
+            val contentStart = lineStart + indent
+
+            // 代码围栏：开合两种都淡化整行，围栏内按等宽字渲染。
+            val fence = when {
+                trimmed.startsWith("```") -> "```"
+                trimmed.startsWith("~~~") -> "~~~"
+                else -> null
+            }
+            if (fence != null) {
+                span(lineStart, lineEnd, markerStyle)
+                openFence = if (openFence == null) fence else null
+                return
+            }
+            if (openFence != null) {
+                span(contentStart, lineEnd, blockCodeStyle)
+                return
+            }
+
+            if (isDivider(trimmed)) {
+                span(lineStart, lineEnd, markerStyle)
+                return
+            }
+
+            val heading = headingPrefix(trimmed)
+            if (heading != null) {
+                val markerEnd = contentStart + heading.first
+                span(contentStart, markerEnd, markerStyle)
+                span(markerEnd, lineEnd, headingStyle(heading.second))
+                inline(markerEnd, lineEnd)
+                return
+            }
+
+            val quoteDepthEnd = quotePrefixEnd(trimmed)
+            if (quoteDepthEnd > 0) {
+                val bodyStart = contentStart + quoteDepthEnd
+                span(contentStart, bodyStart, markerStyle)
+                span(bodyStart, lineEnd, quoteStyle)
+                inline(bodyStart, lineEnd)
+                return
+            }
+
+            val bullet = bulletPrefix(trimmed)
+            if (bullet != null) {
+                val bulletChar = contentStart + bullet.first
+                span(bulletChar, bulletChar + 1, listMarkerStyle)
+                span(bulletChar + 1, contentStart + bullet.second, markerStyle)
+                inline(contentStart + bullet.second, lineEnd)
+                return
+            }
+
+            val ordered = orderedPrefix(trimmed)
+            if (ordered != null) {
+                span(contentStart, contentStart + ordered.first - 1, listMarkerStyle)
+                span(contentStart + ordered.first - 1, contentStart + ordered.second, markerStyle)
+                inline(contentStart + ordered.second, lineEnd)
+                return
+            }
+
+            inline(contentStart, lineEnd)
+        }
+
+        /** 行内语法：标记本身淡化显示，内容套上对应样式。 */
+        private fun inline(from: Int, to: Int) {
+            var i = from
+            while (i < to) {
+                val ch = text[i]
+                if (ch == '\\' && i + 1 < to) {
+                    i += 2
+                    continue
+                }
+                if (ch == '`') {
+                    val close = indexOfChar('`', i + 1, to)
+                    if (close > i + 1) {
+                        span(i, i + 1, markerStyle)
+                        span(i + 1, close, codeStyle)
+                        span(close, close + 1, markerStyle)
+                        i = close + 1
+                        continue
+                    }
+                }
+                if ((ch == '*' || ch == '_' || ch == '~') && i + 1 < to && text[i + 1] == ch) {
+                    val delimiter = when (ch) {
+                        '~' -> "~~"
+                        '*' -> "**"
+                        else -> "__"
+                    }
+                    val close = indexOfString(delimiter, i + 2, to)
+                    if (close > i + 2) {
+                        span(i, i + 2, markerStyle)
+                        span(i + 2, close, if (ch == '~') strikeStyle else boldStyle)
+                        span(close, close + 2, markerStyle)
+                        i = close + 2
+                        continue
+                    }
+                }
+                if (ch == '*' || ch == '_') {
+                    val close = indexOfChar(ch, i + 1, to)
+                    if (close > i + 1) {
+                        span(i, i + 1, markerStyle)
+                        span(i + 1, close, italicStyle)
+                        span(close, close + 1, markerStyle)
+                        i = close + 1
+                        continue
+                    }
+                }
+                if (ch == '[') {
+                    val close = indexOfChar(']', i + 1, to)
+                    if (close > i) {
+                        val open = close + 1
+                        if (open < to && text[open] == '(') {
+                            val urlEnd = indexOfChar(')', open + 1, to)
+                            if (urlEnd > open + 1) {
+                                span(i, i + 1, markerStyle)
+                                span(i + 1, close, linkStyle)
+                                span(close, urlEnd + 1, markerStyle)
+                                i = urlEnd + 1
+                                continue
+                            }
+                        }
+                    }
+                }
+                i++
+            }
+        }
+
+        private fun headingStyle(level: Int): SpanStyle {
+            val spacing = when {
+                level <= 1 -> 0.8.sp
+                level == 2 -> 0.5.sp
+                else -> 0.2.sp
+            }
+            val scale = when {
+                level <= 1 -> 1.45f
+                level == 2 -> 1.3f
+                else -> 1.15f
+            }
+            return SpanStyle(
+                fontWeight = FontWeight.Bold,
+                color = if (level <= 2) palette.accent else palette.accent.copy(alpha = 0.85f),
+                letterSpacing = spacing,
+                lineHeight = if (baseLineHeight.isSp) baseLineHeight * scale else TextUnit.Unspecified,
+            )
+        }
+
+        /** 返回 (标记长度, 级别)；不是标题行时返回 null。 */
+        private fun headingPrefix(trimmed: String): Pair<Int, Int>? {
+            var count = 0
+            while (count < trimmed.length && count < 6 && trimmed[count] == '#') count++
+            if (count == 0 || count >= trimmed.length) return null
+            if (trimmed[count] != ' ' && trimmed[count] != '\t') return null
+            var p = count
+            while (p < trimmed.length && (trimmed[p] == ' ' || trimmed[p] == '\t')) p++
+            return p to count
+        }
+
+        /** 返回引用标记（含空格）的结束位置，0 表示不是引用行。 */
+        private fun quotePrefixEnd(trimmed: String): Int {
+            var p = 0
+            while (p < trimmed.length && trimmed[p] == '>') {
+                p++
+                if (p < trimmed.length && trimmed[p] == ' ') p++
+            }
+            return p
+        }
+
+        /** 返回 (标记字符所在下标, 前缀长度)。 */
+        private fun bulletPrefix(trimmed: String): Pair<Int, Int>? {
+            var p = 0
+            while (p < trimmed.length && (trimmed[p] == ' ' || trimmed[p] == '\t')) p++
+            if (p >= trimmed.length) return null
+            if (trimmed[p] != '-' && trimmed[p] != '*' && trimmed[p] != '+') return null
+            if (p + 1 >= trimmed.length) return null
+            if (trimmed[p + 1] != ' ' && trimmed[p + 1] != '\t') return null
+            var end = p + 1
+            while (end < trimmed.length && (trimmed[end] == ' ' || trimmed[end] == '\t')) end++
+            return p to end
+        }
+
+        /** 返回 (数字部分长度, 前缀长度)。 */
+        private fun orderedPrefix(trimmed: String): Pair<Int, Int>? {
+            var p = 0
+            while (p < trimmed.length && (trimmed[p] == ' ' || trimmed[p] == '\t')) p++
+            val digitsStart = p
+            while (p < trimmed.length && trimmed[p].isDigit() && p - digitsStart < 9) p++
+            if (p == digitsStart || p >= trimmed.length) return null
+            if (trimmed[p] != '.' && trimmed[p] != ')') return null
+            val digitLen = p - digitsStart
+            p++
+            if (p >= trimmed.length) return null
+            if (trimmed[p] != ' ' && trimmed[p] != '\t') return null
+            while (p < trimmed.length && (trimmed[p] == ' ' || trimmed[p] == '\t')) p++
+            return digitLen to p
+        }
+
+        private fun isDivider(trimmed: String): Boolean {
+            if (trimmed.length < 3) return false
+            val first = trimmed[0]
+            if (first != '-' && first != '*' && first != '_') return false
+            return trimmed.all { it == first || it == ' ' || it == '\t' }
+        }
+
+        private fun indexOfChar(target: Char, from: Int, to: Int): Int {
+            var i = from
+            while (i < to) {
+                if (text[i] == target) return i
+                i++
+            }
+            return -1
+        }
+
+        private fun indexOfString(target: String, from: Int, to: Int): Int {
+            if (target.length == 1) return indexOfChar(target[0], from, to)
+            var i = from
+            while (i + target.length <= to) {
+                if (text.regionMatches(i, target, 0, target.length)) return i
+                i++
+            }
+            return -1
+        }
+    }
+}
+
+/** 把 Markdown 正文转成带样式的字符串，供只读场景（如分享、导出预览）复用。 */
+fun String.toMarkdownAnnotatedString(palette: MdPalette, baseLineHeight: TextUnit): AnnotatedString {
+    val styled = MarkdownStyler.style(this, palette, baseLineHeight)
+    return AnnotatedString(
+        text = this,
+        spanStyles = styled.spans,
+        paragraphStyles = styled.paragraphs,
+    )
+}
