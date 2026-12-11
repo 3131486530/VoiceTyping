@@ -247,6 +247,32 @@ class BookStore(context: Context) {
             }
         }
 
+    /** 拖拽排序：把章节移动到 targetIndex（0 基，按现存章节顺序），其余章节顺序顺延。 */
+    suspend fun moveChapterTo(bookId: String, chapterId: String, targetIndex: Int): BookIndex? =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock null
+                val alive = index.chapters.filter { it.deletedAt == null }.sortedBy { it.order }
+                val from = alive.indexOfFirst { it.id == chapterId }
+                if (from < 0) return@withLock index
+                val to = targetIndex.coerceIn(0, alive.lastIndex)
+                if (to == from) return@withLock index
+                val reordered = alive.toMutableList()
+                val moved = reordered.removeAt(from)
+                reordered.add(to, moved)
+                val orderMap = reordered.mapIndexed { position, chapter -> chapter.id to position }.toMap()
+                val updated = index.copy(
+                    chapters = index.chapters.map { chapter ->
+                        val newOrder = orderMap[chapter.id]
+                        if (newOrder != null) chapter.copy(order = newOrder) else chapter
+                    },
+                    book = index.book.copy(updatedAt = System.currentTimeMillis()),
+                )
+                writeIndex(bookId, updated)
+                updated
+            }
+        }
+
     /** 章节移入回收站，正文文件保留以便恢复。 */
     suspend fun trashChapter(bookId: String, chapterId: String): BookIndex? = withContext(Dispatchers.IO) {
         lock.withLock {

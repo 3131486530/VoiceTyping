@@ -222,6 +222,19 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
         }
     }
 
+    /** 拖拽排序：移动到 targetIndex（0 基）。 */
+    fun moveChapterTo(chapterId: String, targetIndex: Int) {
+        viewModelScope.launch {
+            flushNow()
+            val index = runCatching { store.moveChapterTo(bookId, chapterId, targetIndex) }.getOrNull()
+            if (index == null) {
+                _message.value = "调整章节顺序失败"
+                return@launch
+            }
+            _chapters.value = index.chapters.filter { it.deletedAt == null }.sortedBy { it.order }
+        }
+    }
+
     fun trashChapter(chapterId: String) {
         viewModelScope.launch {
             saveJob?.cancel()

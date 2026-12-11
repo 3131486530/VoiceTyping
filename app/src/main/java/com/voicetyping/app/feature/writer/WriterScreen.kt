@@ -5,6 +5,17 @@ import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
@@ -118,6 +129,11 @@ fun WriterScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showChapters by remember { mutableStateOf(false) }
+    // 章节拖拽排序：被拖拽章节 id、相对起点的纵向位移、行高（用于换算跨越了几行）
+    var draggingChapterId by remember { mutableStateOf<String?>(null) }
+    var chapterDragOffset by remember { mutableFloatStateOf(0f) }
+    var chapterRowHeight by remember { mutableFloatStateOf(0f) }
+    var chapterDragTargetIndex by remember { mutableIntStateOf(-1) }
     var showLayoutFormat by remember { mutableStateOf(false) }
     var showParagraphFormat by remember { mutableStateOf(false) }
     var showFormatMenu by remember { mutableStateOf(false) }
@@ -584,6 +600,7 @@ fun WriterScreen(
     }
 
     if (showChapters) {
+        val chapterListState = rememberLazyListState()
         ModalBottomSheet(onDismissRequest = { showChapters = false }) {
             Column(modifier = Modifier.navigationBarsPadding()) {
                 Row(
@@ -591,7 +608,7 @@ fun WriterScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "共 ${chapters.size} 章",
+                        text = "共 ${chapters.size} 章 · 长按拖动可排序",
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f),
                     )
@@ -603,14 +620,64 @@ fun WriterScreen(
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                LazyColumn(modifier = Modifier.heightIn(max = 440.dp)) {
+                LazyColumn(state = chapterListState, modifier = Modifier.heightIn(max = 440.dp)) {
                     items(chapters, key = { it.id }) { chapter ->
                         val index = chapters.indexOfFirst { it.id == chapter.id }
+                        val isDragging = draggingChapterId == chapter.id
+                        val draggingIndex = chapters.indexOfFirst { it.id == draggingChapterId }
+                        // 非拖拽行按落位目标整体让位，形成实时预览
+                        val shiftPx = when {
+                            draggingChapterId == null || isDragging || draggingIndex < 0 -> 0f
+                            index > draggingIndex && index <= chapterDragTargetIndex -> -chapterRowHeight
+                            index < draggingIndex && index >= chapterDragTargetIndex -> chapterRowHeight
+                            else -> 0f
+                        }
+                        val displacementPx by animateFloatAsState(
+                            targetValue = shiftPx,
+                            label = "chapterRowShift",
+                        )
                         ChapterRow(
                             chapter = chapter,
                             isCurrent = chapter.id == currentChapterId,
                             canMoveUp = index > 0,
                             canMoveDown = index in 0 until chapters.lastIndex,
+                            isDragging = isDragging,
+                            dragOffsetPx = if (isDragging) chapterDragOffset else displacementPx,
+                            dragModifier = Modifier.pointerInput(chapter.id) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        draggingChapterId = chapter.id
+                                        chapterDragOffset = 0f
+                                        chapterDragTargetIndex = index
+                                        chapterRowHeight = chapterListState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.key == chapter.id }
+                                            ?.size?.toFloat() ?: 0f
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        chapterDragOffset += dragAmount.y
+                                        val rowHeight = chapterRowHeight
+                                        if (rowHeight > 0f) {
+                                            chapterDragTargetIndex = (index + (chapterDragOffset / rowHeight).roundToInt())
+                                                .coerceIn(0, chapters.lastIndex.coerceAtLeast(0))
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val target = chapterDragTargetIndex.coerceIn(0, chapters.lastIndex.coerceAtLeast(0))
+                                        draggingChapterId = null
+                                        chapterDragOffset = 0f
+                                        chapterRowHeight = 0f
+                                        chapterDragTargetIndex = -1
+                                        if (target != index) viewModel.moveChapterTo(chapter.id, target)
+                                    },
+                                    onDragCancel = {
+                                        draggingChapterId = null
+                                        chapterDragOffset = 0f
+                                        chapterRowHeight = 0f
+                                        chapterDragTargetIndex = -1
+                                    },
+                                )
+                            },
                             onOpen = {
                                 viewModel.openChapter(chapter.id)
                                 showChapters = false
@@ -839,15 +906,36 @@ private fun ChapterRow(
     onMoveDown: () -> Unit,
     onRename: () -> Unit,
     onTrash: () -> Unit,
+    isDragging: Boolean = false,
+    dragOffsetPx: Float = 0f,
+    dragModifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(if (isDragging) 1f else 0f)
+            .graphicsLayer {
+                translationY = dragOffsetPx
+                alpha = if (isDragging) 0.92f else 1f
+            }
+            .then(dragModifier)
             .clickable(onClick = onOpen)
-            .padding(start = 20.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 8.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(
+            imageVector = Icons.Filled.DragHandle,
+            contentDescription = "长按拖动排序",
+            modifier = Modifier
+                .size(28.dp)
+                .padding(end = 4.dp),
+            tint = if (isDragging) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            },
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = chapter.title,
