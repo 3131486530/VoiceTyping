@@ -84,7 +84,7 @@ fun TextFieldState.collectRichBody(baseFontSizeSp: Float): RichBody {
         val style = range.item
         val fontWeight = style.fontWeight
         val decoration = style.textDecoration
-        val scale = style.fontSize?.value?.takeIf { it > 0f }?.div(baseFontSizeSp) ?: 1f
+        val scale = style.fontSize.value.takeIf { it > 0f }?.div(baseFontSizeSp) ?: 1f
         RichSpan(
             start = range.start,
             end = range.end,
@@ -102,7 +102,7 @@ fun TextFieldState.collectRichBody(baseFontSizeSp: Float): RichBody {
         RichParagraph(
             start = range.start,
             end = range.end,
-            align = alignNameOf(range.item.textAlign ?: TextAlign.Start),
+            align = alignNameOf(range.item.textAlign),
         )
     }.filter { it.end <= value.length && it.start >= 0 && it.start < it.end }
 
@@ -122,7 +122,7 @@ private fun argbOf(color: Color): Int {
 private fun RichSpan.mergeWith(style: SpanStyle, baseFontSizeSp: Float): RichSpan {
     val weight = style.fontWeight
     val decoration = style.textDecoration
-    val size = style.fontSize?.value?.takeIf { it > 0f }?.div(baseFontSizeSp)
+    val size = style.fontSize.value.takeIf { it > 0f }?.div(baseFontSizeSp)
     return copy(
         bold = bold || (weight != null && weight.weight >= BOLD_WEIGHT),
         italic = italic || style.fontStyle == FontStyle.Italic,
