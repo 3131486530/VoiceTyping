@@ -1,16 +1,19 @@
 package com.voicetyping.app.feature.bookshelf
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -30,6 +33,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.MaterialTheme
@@ -63,11 +67,13 @@ fun BookshelfScreen(
     onOpenTrash: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAbout: () -> Unit,
     viewModel: BookshelfViewModel = viewModel(),
 ) {
     val books by viewModel.books.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val updateAvailable by viewModel.updateAvailable.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -78,7 +84,10 @@ fun BookshelfScreen(
     var renameTitle by remember { mutableStateOf("") }
     var deletingBook by remember { mutableStateOf<BookMeta?>(null) }
 
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    LaunchedEffect(Unit) {
+        viewModel.refresh()
+        viewModel.checkUpdateSilently()
+    }
 
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
@@ -139,39 +148,44 @@ fun BookshelfScreen(
                 },
             )
 
-            else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(books, key = { it.id }) { book ->
-                    Box {
-                        BookCard(
-                            book = book,
-                            onClick = { onOpenBook(book.id) },
-                            onLongClick = { menuBookId = book.id },
-                        )
-                        DropdownMenu(
-                            expanded = menuBookId == book.id,
-                            onDismissRequest = { menuBookId = null },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("重命名") },
-                                onClick = {
-                                    menuBookId = null
-                                    renameTitle = book.title
-                                    renamingBook = book
-                                },
+            else -> Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                updateAvailable?.let { info ->
+                    UpdateBanner(version = info.version, onClick = onOpenAbout)
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(books, key = { it.id }) { book ->
+                        Box {
+                            BookCard(
+                                book = book,
+                                onClick = { onOpenBook(book.id) },
+                                onLongClick = { menuBookId = book.id },
                             )
-                            DropdownMenuItem(
-                                text = { Text("删除") },
-                                onClick = {
-                                    menuBookId = null
-                                    deletingBook = book
-                                },
-                            )
+                            DropdownMenu(
+                                expanded = menuBookId == book.id,
+                                onDismissRequest = { menuBookId = null },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("重命名") },
+                                    onClick = {
+                                        menuBookId = null
+                                        renameTitle = book.title
+                                        renamingBook = book
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除") },
+                                    onClick = {
+                                        menuBookId = null
+                                        deletingBook = book
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -287,6 +301,40 @@ private fun EmptyBookshelf(modifier: Modifier = Modifier, onCreate: () -> Unit) 
         )
         Spacer(Modifier.height(16.dp))
         Button(onClick = onCreate) { Text("新建作品") }
+    }
+}
+
+@Composable
+private fun UpdateBanner(version: String, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "发现新版本 v$version，点此查看",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 

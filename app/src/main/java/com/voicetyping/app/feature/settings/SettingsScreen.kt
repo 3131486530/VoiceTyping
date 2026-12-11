@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -150,6 +151,13 @@ fun SettingsScreen(
                     subtitle = null,
                     trailingText = state.appVersion,
                     onClick = null,
+                    showDivider = true,
+                )
+                ActionRow(
+                    icon = Icons.Outlined.Info,
+                    title = "关于与更新",
+                    subtitle = "检查新版本、查看发布说明与开源地址",
+                    onClick = onOpenAbout,
                     showDivider = false,
                 )
             }
