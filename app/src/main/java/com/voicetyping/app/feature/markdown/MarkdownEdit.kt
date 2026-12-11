@@ -19,108 +19,102 @@ enum class MdAction {
     Divider,
 }
 
-/** 一次编辑的结果：新正文与编辑后的选区。 */
 data class MdEditResult(val text: String, val selection: TextRange)
 
 /**
- * Markdown 富文本编辑：所有操作都是对纯文本的插入／包裹／行前缀切换，
- * 正文本身始终是合法 Markdown，不存在需要回写的隐藏格式状态。
+ * Markdown 编辑操作：全部作用于纯文本，不存在隐藏格式状态。
+ *
+ * 插入标记时不写占位文字，只在标记之间留下光标，用户直接输入即可；
+ * 行前缀类操作保持光标在原来的字符位置，不会甩到行尾。
  */
 object MarkdownEditor {
 
-    private val anyLinePrefix = Regex("^(\\s*)(#{1,6}\\s+|>\\s?|[-*+]\\s+|\\d{1,9}[.)]\\s+)")
+    val anyLinePrefix = Regex("^(\\s*)(#{1,6}\\s+|>\\s?|[-*+]\\s+|\\d{1,9}[.)]\\s+)")
 
     fun apply(text: String, selection: TextRange, action: MdAction): MdEditResult {
         val start = selection.min.coerceIn(0, text.length)
         val end = selection.max.coerceIn(0, text.length)
         return when (action) {
-            MdAction.Bold -> wrapInline(text, start, end, "**", "粗体")
-            MdAction.Italic -> wrapInline(text, start, end, "*", "斜体")
-            MdAction.Strike -> wrapInline(text, start, end, "~~", "删除线")
-            MdAction.InlineCode -> wrapInline(text, start, end, "`", "代码")
+            MdAction.Bold -> wrapInline(text, start, end, "**")
+            MdAction.Italic -> wrapInline(text, start, end, "*")
+            MdAction.Strike -> wrapInline(text, start, end, "~~")
+            MdAction.InlineCode -> wrapInline(text, start, end, "`")
             MdAction.Heading1 -> toggleLinePrefix(text, start, end, "# ")
             MdAction.Heading2 -> toggleLinePrefix(text, start, end, "## ")
             MdAction.Heading3 -> toggleLinePrefix(text, start, end, "### ")
             MdAction.Quote -> toggleLinePrefix(text, start, end, "> ")
             MdAction.BulletList -> toggleLinePrefix(text, start, end, "- ")
             MdAction.OrderedList -> toggleLinePrefix(text, start, end, "1. ")
-            MdAction.CodeBlock -> wrapBlock(text, start, end, "```\n", "\n```", "代码块")
+            MdAction.CodeBlock -> wrapBlock(text, start, end, "```\n", "\n```")
             MdAction.Link -> insertLink(text, start, end)
             MdAction.Divider -> insertDivider(text, start, end)
         }
     }
 
-    /** 行内包裹：有选区包住选中文字并把光标留在末尾，无选区插入成对标记并把光标放到中间。 */
-    private fun wrapInline(text: String, start: Int, end: Int, marker: String, placeholder: String): MdEditResult {
+    /** 行内标记：有选区就包住选区，无选区就只留一对空标记、光标居中。 */
+    private fun wrapInline(text: String, start: Int, end: Int, marker: String): MdEditResult {
         val selected = text.substring(start, end)
-        val body = selected.ifEmpty { placeholder }
         val newText = buildString {
             append(text, 0, start)
             append(marker)
-            append(body)
+            append(selected)
             append(marker)
             append(text, end, text.length)
         }
-        val target = if (selected.isEmpty()) {
-            TextRange(start + marker.length, start + marker.length + body.length)
+        val caret = if (selected.isEmpty()) {
+            start + marker.length
         } else {
-            TextRange(start + marker.length + body.length + marker.length)
+            start + marker.length + selected.length + marker.length
         }
-        return MdEditResult(newText, target)
+        return MdEditResult(newText, TextRange(caret))
     }
 
-    /** 块级包裹：整块独立成行，光标落在块内第一行。 */
+    /** 块级包裹：整块独立成行，光标落在开标记之后，中间不写占位文字。 */
     private fun wrapBlock(
         text: String,
         start: Int,
         end: Int,
         open: String,
         close: String,
-        placeholder: String,
     ): MdEditResult {
         val selected = text.substring(start, end)
-        val body = selected.ifEmpty { placeholder }
         val lead = if (start == 0 || text[start - 1] == '\n') "" else "\n"
         val tail = if (end == text.length || text[end] == '\n') "" else "\n"
         val newText = buildString {
             append(text, 0, start)
             append(lead)
             append(open)
-            append(body)
+            append(selected)
             append(close)
             append(tail)
             append(text, end, text.length)
         }
-        val caret = start + lead.length + open.length + body.length
+        val caret = start + lead.length + open.length + selected.length
         return MdEditResult(newText, TextRange(caret))
     }
 
-    /** 链接：选中文字当标题，光标跳到链接地址；无选区插入占位标题并选中它方便直接改写。 */
+    /** 链接：只插 `[]()`，光标落在方括号里。 */
     private fun insertLink(text: String, start: Int, end: Int): MdEditResult {
         val selected = text.substring(start, end)
-        val title = selected.ifEmpty { "链接文字" }
-        val url = "https://"
         val newText = buildString {
             append(text, 0, start)
             append('[')
-            append(title)
-            append("](")
-            append(url)
-            append(')')
+            append(selected)
+            append("]()")
             append(text, end, text.length)
         }
-        val urlStart = start + 1 + title.length + 2
-        return if (selected.isEmpty()) {
-            MdEditResult(newText, TextRange(start + 1, start + 1 + title.length))
+        val caret = if (selected.isEmpty()) {
+            start + 1
         } else {
-            MdEditResult(newText, TextRange(urlStart, urlStart + url.length))
+            start + selected.length + 3
         }
+        return MdEditResult(newText, TextRange(caret))
     }
 
     private fun insertDivider(text: String, start: Int, end: Int): MdEditResult {
         val lead = if (start == 0 || text[start - 1] == '\n') "" else "\n"
         val tail = if (end == text.length || text[end] == '\n') "" else "\n"
-        val snippet = "$lead---$tail"
+        val snippet = lead + "---" + tail
         val newText = buildString {
             append(text, 0, start)
             append(snippet)
@@ -133,30 +127,57 @@ object MarkdownEditor {
     /**
      * 行前缀切换：作用于选区覆盖的每一行。
      * 所有行已带同类前缀时统一去掉，否则先剥离旧前缀再统一加上目标前缀，避免 `#` 与 `- ` 叠加。
+     * 光标按行内相对位置映射，加/去前缀后仍停在原来的字符旁，不会跳到行尾或下一行。
      */
     private fun toggleLinePrefix(text: String, start: Int, end: Int, prefix: String): MdEditResult {
         val lineStart = if (start == 0) 0 else text.lastIndexOf('\n', start - 1) + 1
         val searchFrom = if (end > start) end - 1 else end
         val newline = text.indexOf('\n', searchFrom.coerceIn(0, text.length))
         val blockEnd = if (newline < 0) text.length else newline
-        val block = text.substring(lineStart, blockEnd.coerceAtLeast(lineStart))
+        val safeBlockEnd = blockEnd.coerceAtLeast(lineStart)
+        val block = text.substring(lineStart, safeBlockEnd)
         val lines = block.split('\n')
         val family = familyOf(prefix)
         val allPrefixed = lines.filter { it.isNotBlank() }.all { line -> family.containsMatchIn(line) }
-        val rewritten = lines.map { line ->
+        val rewrittenLines = lines.map { line ->
             when {
                 line.isBlank() -> line
                 allPrefixed -> line.replaceFirst(anyLinePrefix, "$1")
                 else -> prefix + line.replaceFirst(anyLinePrefix, "$1")
             }
-        }.joinToString(separator = "\n")
+        }
+        val rewritten = rewrittenLines.joinToString(separator = "\n")
         val newText = buildString {
             append(text, 0, lineStart)
             append(rewritten)
-            append(text, blockEnd.coerceAtLeast(lineStart), text.length)
+            append(text, safeBlockEnd, text.length)
         }
-        val caret = lineStart + rewritten.length
-        return MdEditResult(newText, TextRange(caret))
+        val anchor = if (end > start) end else start
+        return MdEditResult(newText, TextRange(mapOffset(anchor, lineStart, block, lines, rewrittenLines)))
+    }
+
+    /** 把原文偏移映射成改写后的偏移：同一行内平移前缀差值，跨行按每行长度累计。 */
+    private fun mapOffset(
+        offset: Int,
+        lineStart: Int,
+        block: String,
+        lines: List<String>,
+        rewrittenLines: List<String>,
+    ): Int {
+        val inBlock = (offset - lineStart).coerceIn(0, block.length)
+        var consumed = 0
+        var mapped = lineStart
+        for (i in lines.indices) {
+            val originalLength = lines[i].length
+            val newLength = rewrittenLines[i].length
+            if (inBlock <= consumed + originalLength) {
+                val local = inBlock - consumed
+                return mapped + (local + (newLength - originalLength)).coerceIn(0, newLength)
+            }
+            consumed += originalLength + 1
+            mapped += newLength + 1
+        }
+        return mapped
     }
 
     private fun familyOf(prefix: String): Regex = when {
