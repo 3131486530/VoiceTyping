@@ -146,6 +146,7 @@ object MarkdownStyler {
                 val markerEnd = contentStart + heading.first
                 span(contentStart, markerEnd, markerStyle)
                 span(markerEnd, lineEnd, headingStyle(heading.second))
+                headingParagraphStyle(heading.second)?.let { paragraph(contentStart, lineEnd, it) }
                 inline(markerEnd, lineEnd)
                 return
             }
@@ -249,17 +250,22 @@ object MarkdownStyler {
                 level == 2 -> 0.5.sp
                 else -> 0.2.sp
             }
+            return SpanStyle(
+                fontWeight = FontWeight.Bold,
+                color = if (level <= 2) palette.accent else palette.accent.copy(alpha = 0.85f),
+                letterSpacing = spacing,
+            )
+        }
+
+        /** 标题行需要更大的行高，SpanStyle 不支持行高，改用段落样式表达。 */
+        private fun headingParagraphStyle(level: Int): ParagraphStyle? {
+            if (!baseLineHeight.isSp) return null
             val scale = when {
                 level <= 1 -> 1.45f
                 level == 2 -> 1.3f
                 else -> 1.15f
             }
-            return SpanStyle(
-                fontWeight = FontWeight.Bold,
-                color = if (level <= 2) palette.accent else palette.accent.copy(alpha = 0.85f),
-                letterSpacing = spacing,
-                lineHeight = if (baseLineHeight.isSp) baseLineHeight * scale else TextUnit.Unspecified,
-            )
+            return ParagraphStyle(lineHeight = baseLineHeight * scale)
         }
 
         /** 返回 (标记长度, 级别)；不是标题行时返回 null。 */
