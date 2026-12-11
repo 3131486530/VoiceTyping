@@ -22,7 +22,6 @@ data class SyncUiState(
     val username: String = "",
     val password: String = "",
     val remoteRoot: String = CloudSyncConfig.DEFAULT_ROOT,
-    val wifiOnly: Boolean = true,
     val lastSyncAt: Long = 0L,
     val lastSummary: String = "",
     val busy: Boolean = false,
@@ -48,7 +47,6 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
                 username = config.username,
                 password = config.password,
                 remoteRoot = config.remoteRoot,
-                wifiOnly = configStore.wifiOnly,
                 lastSyncAt = configStore.lastSyncAt,
                 lastSummary = configStore.lastSummary,
             )
@@ -65,11 +63,6 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     fun setPassword(value: String) = updateConfig { it.copy(password = value) }
 
     fun setRemoteRoot(value: String) = updateConfig { it.copy(remoteRoot = value) }
-
-    fun setWifiOnly(value: Boolean) {
-        configStore.wifiOnly = value
-        _state.update { it.copy(wifiOnly = value) }
-    }
 
     private fun updateConfig(transform: (SyncUiState) -> SyncUiState) {
         _state.update { current ->

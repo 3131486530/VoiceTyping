@@ -56,7 +56,7 @@ fun SyncAutomationPanel() {
                     Text(text = "后台自动同步", style = MaterialTheme.typography.titleSmall)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "写作停顿、切到后台、定时兜底时自动同步；已开启「仅 Wi-Fi」时只在不计费网络执行",
+                        text = "写作停顿、切到后台、定时兜底时自动同步",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

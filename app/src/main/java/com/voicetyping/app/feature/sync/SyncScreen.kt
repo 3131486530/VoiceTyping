@@ -30,7 +30,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -136,24 +135,6 @@ fun SyncScreen(
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("仅 Wi-Fi 同步", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = "移动网络下同步会消耗流量",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = state.wifiOnly,
-                            onCheckedChange = viewModel::setWifiOnly,
-                        )
-                    }
                     Spacer(Modifier.height(12.dp))
                     OutlinedButton(
                         onClick = viewModel::testConnection,

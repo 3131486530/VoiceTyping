@@ -35,13 +35,7 @@ class CloudSyncConfigStore(context: Context) {
             prefs.edit().putString(KEY_LAST_SUMMARY, value).apply()
         }
 
-    var wifiOnly: Boolean
-        get() = prefs.getBoolean(KEY_WIFI_ONLY, true)
-        set(value) {
-            prefs.edit().putBoolean(KEY_WIFI_ONLY, value).apply()
-        }
-
-    /** 后台自动同步开关，默认开启，实际执行仍受 Wi-Fi 与电量约束。 */
+    /** 后台自动同步开关，默认开启，实际执行仍受电量约束。 */
     var autoSync: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SYNC, true)
         set(value) {
@@ -68,7 +62,6 @@ class CloudSyncConfigStore(context: Context) {
         private const val KEY_ROOT = "remote_root"
         private const val KEY_LAST_SYNC = "last_sync_at"
         private const val KEY_LAST_SUMMARY = "last_summary"
-        private const val KEY_WIFI_ONLY = "wifi_only"
         private const val KEY_AUTO_SYNC = "auto_sync"
         private const val KEY_LAST_CHECK = "last_check_at"
     }

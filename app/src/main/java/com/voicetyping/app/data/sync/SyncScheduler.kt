@@ -124,9 +124,8 @@ object SyncScheduler {
     }
 
     private fun constraints(context: Context): Constraints {
-        val wifiOnly = CloudSyncConfigStore(context).wifiOnly
         return Constraints.Builder()
-            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .setRequiredNetworkType(NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()
     }
