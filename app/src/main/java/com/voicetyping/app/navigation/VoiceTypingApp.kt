@@ -13,6 +13,7 @@ import com.voicetyping.app.feature.importer.ImportScreen
 import com.voicetyping.app.feature.outline.OutlineScreen
 import com.voicetyping.app.feature.reader.ReaderScreen
 import com.voicetyping.app.feature.settings.SettingsScreen
+import com.voicetyping.app.feature.sync.SyncScreen
 import com.voicetyping.app.feature.stats.StatsScreen
 import com.voicetyping.app.feature.trash.TrashScreen
 import com.voicetyping.app.feature.writer.WriterScreen
@@ -22,6 +23,7 @@ private const val ROUTE_TRASH = "trash"
 private const val ROUTE_STATS = "stats"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_IMPORT = "import"
+private const val ROUTE_SYNC = "sync"
 private const val ARG_BOOK_ID = "bookId"
 private const val ARG_CHAPTER_ID = "chapterId"
 private const val ARG_DOC_ID = "docId"
@@ -63,7 +65,11 @@ fun VoiceTypingApp() {
                 onBack = { navController.popBackStack() },
                 onOpenImport = { navController.navigate(ROUTE_IMPORT) },
                 onOpenTrash = { navController.navigate(ROUTE_TRASH) },
+                onOpenSync = { navController.navigate(ROUTE_SYNC) },
             )
+        }
+        composable(ROUTE_SYNC) {
+            SyncScreen(onBack = { navController.popBackStack() })
         }
         composable(ROUTE_IMPORT) {
             ImportScreen(

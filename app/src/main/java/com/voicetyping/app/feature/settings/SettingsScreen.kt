@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.Card
@@ -43,6 +44,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenSync: () -> Unit,
     viewModel: SettingsViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -75,6 +77,13 @@ fun SettingsScreen(
                     title = "导入 TXT 小说",
                     subtitle = "从本地文本文件按章节建立作品",
                     onClick = onOpenImport,
+                    showDivider = true,
+                )
+                ActionRow(
+                    icon = Icons.Outlined.Cloud,
+                    title = "云同步",
+                    subtitle = "用 WebDAV 备份与恢复书库",
+                    onClick = onOpenSync,
                     showDivider = true,
                 )
                 ActionRow(
