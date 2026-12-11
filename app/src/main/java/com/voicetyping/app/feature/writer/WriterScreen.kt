@@ -1063,8 +1063,6 @@ private fun ChapterEditor(
     }
     val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }
 
-    LaunchedEffect(layout.firstLineIndentEnabled) { syncFirstLineIndent() }
-
     // 选区出现就浮出格式条，收起自动隐藏
     LaunchedEffect(fieldState) {
         snapshotFlow { fieldState.selection }.collect { selection ->
@@ -1081,6 +1079,8 @@ private fun ChapterEditor(
             onBodyChange(fieldState.collectRichBody(fontSizeSp))
         }
     }
+
+    LaunchedEffect(layout.firstLineIndentEnabled) { syncFirstLineIndent() }
     // 切章 / 导入：整章连同样式一起恢复，正文与样式在同一个 edit 事务里提交
     LaunchedEffect(richBody) {
         val current = fieldState.text.toString()

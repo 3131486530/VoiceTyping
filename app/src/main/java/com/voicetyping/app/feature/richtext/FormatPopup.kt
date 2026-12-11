@@ -145,7 +145,7 @@ fun SelectionFormatPopup(
     }
 
     Popup(
-        positionProvider = positionProvider,
+        popupPositionProvider = positionProvider,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = false),
     ) {
