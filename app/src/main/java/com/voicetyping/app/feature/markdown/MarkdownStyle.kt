@@ -56,21 +56,24 @@ object MarkdownStyler {
             if (length == 0) return@edit
             val full = TextRange(0, length)
 
-            val existingSpans = getSpanStyles(full).toMutableList()
+            val existingSpans = getSpanStyles(full)
             val wantedSpans = styled.spans
 
-            if (existingSpans.size == wantedSpans.size &&
-                existingSpans.indices.all { existingSpans[it] == wantedSpans[it] }
-            ) {
+            // getSpanStyles 返回的是 TrackedRange，范围要经 range 取；目标样式是普通 Range。
+            val existingKeys = existingSpans.mapTo(HashSet()) {
+                Triple(it.range.start, it.range.end, it.item)
+            }
+            val wantedKeys = wantedSpans.mapTo(HashSet()) {
+                Triple(it.start, it.end, it.item)
+            }
+            if (existingKeys == wantedKeys && existingSpans.size == wantedSpans.size) {
                 return@edit
             }
 
-            val wantedKeys = wantedSpans.mapTo(HashSet()) { Triple(it.start, it.end, it.item) }
             existingSpans
-                .filter { Triple(it.start, it.end, it.item) !in wantedKeys }
+                .filter { Triple(it.range.start, it.range.end, it.item) !in wantedKeys }
                 .forEach { removeStyle(it) }
 
-            val existingKeys = existingSpans.mapTo(HashSet()) { Triple(it.start, it.end, it.item) }
             wantedSpans
                 .filter { Triple(it.start, it.end, it.item) !in existingKeys }
                 .forEach { addStyle(it.item, it.start, it.end) }
