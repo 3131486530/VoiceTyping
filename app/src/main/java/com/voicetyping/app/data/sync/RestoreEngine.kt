@@ -51,7 +51,7 @@ class RestoreEngine(context: Context) {
             }
         }.onFailure { failures.add("读取快照失败：${it.message ?: it.javaClass.simpleName}") }
         // 回滚后本地基线与远端已不可信，清空交给下次预览重新做三方比对，避免误判覆盖。
-        runCatching { File(syncDir, SnapshotStore.BASELINE_FILE).delete() }
+        File(syncDir, SnapshotStore.BASELINE_FILE).delete()
         store.cleanLeftovers()
         RestoreReport(restored, failures, safety?.name)
     }
