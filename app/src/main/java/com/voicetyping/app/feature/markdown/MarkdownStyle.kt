@@ -38,6 +38,23 @@ data class MdStyledText(
     val paragraphs: List<AnnotatedString.Range<ParagraphStyle>> = emptyList(),
 )
 
+/** 句子首字相对正文字号的放大倍数：落在常规行距之内，不会撑开行高。 */
+const val SENTENCE_LEAD_SCALE = 1.12f
+
+/** 行内标记符号：紧跟句首时只作标记，不算句子首字，不参与放大。 */
+private val LEAD_SKIP_CHARS = setOf(
+    '*', '_', '~', '`', '[', ']', '(', ')', '#', '-', '+', '>', '|', '\\', '"', '“', '‘',
+)
+
+/** 构造句子首字样式。开关关闭时返回 null，样式层随即整段跳过，不产生额外 span。 */
+fun sentenceLeadStyle(enabled: Boolean, fontSizeSp: Float): SpanStyle? {
+    if (!enabled) return null
+    return SpanStyle(
+        fontWeight = FontWeight.Bold,
+        fontSize = (fontSizeSp * SENTENCE_LEAD_SCALE).sp,
+    )
+}
+
 /**
  * Markdown 实时渲染：把正文里的标记解析成字符级／段落级样式，直接写进 TextFieldState。
  *
@@ -53,9 +70,10 @@ object MarkdownStyler {
         text: String,
         palette: MdPalette,
         tints: List<MdTextTint> = emptyList(),
+        lead: SpanStyle? = null,
     ): MdStyledText {
         if (text.isEmpty() || text.length > MAX_STYLED_LENGTH) return MdStyledText()
-        val builder = StyleBuilder(text, palette)
+        val builder = StyleBuilder(text, palette, lead)
         builder.walk()
         if (tints.isEmpty()) return MdStyledText(builder.spans, builder.paragraphs)
         val spans = builder.spans.toMutableList()
@@ -76,6 +94,7 @@ object MarkdownStyler {
     private class StyleBuilder(
         private val text: String,
         private val palette: MdPalette,
+        private val leadStyle: SpanStyle? = null,
     ) {
         val spans = mutableListOf<AnnotatedString.Range<SpanStyle>>()
         val paragraphs = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
@@ -161,6 +180,7 @@ object MarkdownStyler {
                 val bodyStart = contentStart + quoteDepthEnd
                 span(contentStart, bodyStart, markerStyle)
                 span(bodyStart, lineEnd, quoteStyle)
+                leadSentence(bodyStart, lineEnd)
                 inline(bodyStart, lineEnd)
                 return
             }
@@ -170,6 +190,7 @@ object MarkdownStyler {
                 val bulletChar = contentStart + bullet.first
                 span(bulletChar, bulletChar + 1, listMarkerStyle)
                 span(bulletChar + 1, contentStart + bullet.second, markerStyle)
+                leadSentence(contentStart + bullet.second, lineEnd)
                 inline(contentStart + bullet.second, lineEnd)
                 return
             }
@@ -178,11 +199,45 @@ object MarkdownStyler {
             if (ordered != null) {
                 span(contentStart, contentStart + ordered.first - 1, listMarkerStyle)
                 span(contentStart + ordered.first - 1, contentStart + ordered.second, markerStyle)
+                leadSentence(contentStart + ordered.second, lineEnd)
                 inline(contentStart + ordered.second, lineEnd)
                 return
             }
 
+            leadSentence(contentStart, lineEnd)
             inline(contentStart, lineEnd)
+        }
+
+        /**
+         * 句子首字：每句第一个可见字符加粗放大。
+         *
+         * 行内标记符号（强调、代码、链接的 `*`、`` ` ``、`[` 等）不算句子首字，跳过不消费，
+         * 保证放大的落点是真正的内容字；句末标点后重新进入"待取首字"状态。
+         */
+        private fun leadSentence(from: Int, to: Int) {
+            val style = leadStyle ?: return
+            var index = from
+            var expectStart = true
+            while (index < to) {
+                val ch = text[index]
+                if (expectStart) {
+                    if (ch.isWhitespace() || ch in LEAD_SKIP_CHARS) {
+                        index++
+                        continue
+                    }
+                    span(index, index + 1, style)
+                    expectStart = false
+                }
+                if (isSentenceEnd(ch, index, to)) expectStart = true
+                index++
+            }
+        }
+
+        private fun isSentenceEnd(ch: Char, index: Int, lineEnd: Int): Boolean = when (ch) {
+            '。', '！', '？', '…', '；', '：', '!', '?', ';', '”', '』', '」', '》' -> true
+            // 英文句点只有位于行尾或后面跟空白时才当句末，避免把 3.14 这类数字拆开
+            '.' -> index + 1 >= lineEnd || text[index + 1].isWhitespace()
+            else -> false
         }
 
         /** 行内语法：标记本身淡化显示，内容套上对应样式。 */
@@ -372,12 +427,13 @@ fun String.toMarkdownAnnotatedString(palette: MdPalette): AnnotatedString {
 fun TextFieldBuffer.applyMarkdownStyles(
     palette: MdPalette,
     tints: List<MdTextTint> = emptyList(),
+    lead: SpanStyle? = null,
 ) {
     val full = TextRange(0, length)
     getSpanStyles(full).forEach { removeStyle(it) }
     getParagraphStyles(full).forEach { removeStyle(it) }
     if (length == 0) return
-    val styled = MarkdownStyler.style(asCharSequence().toString(), palette, tints)
+    val styled = MarkdownStyler.style(asCharSequence().toString(), palette, tints, lead)
     for (span in styled.spans) addStyle(span.item, span.start, span.end)
     for (paragraph in styled.paragraphs) addStyle(paragraph.item, paragraph.start, paragraph.end)
 }

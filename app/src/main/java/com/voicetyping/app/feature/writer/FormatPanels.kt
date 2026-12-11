@@ -72,6 +72,7 @@ data class LayoutOptions(
     val chapterTitleColorArgb: Int = SettingsStore.DEFAULT_TITLE_COLOR,
     val scrollbarAlwaysVisible: Boolean = false,
     val focusModeEnabled: Boolean = false,
+    val sentenceLeadEnabled: Boolean = false,
     val firstLineIndentEnabled: Boolean = true,
     val fullWidthSpaceIndentEnabled: Boolean = false,
     val autoBlankLineEnabled: Boolean = false,
@@ -90,6 +91,7 @@ data class LayoutOptions(
         store.chapterTitleColor = chapterTitleColorArgb
         store.scrollbarAlwaysVisible = scrollbarAlwaysVisible
         store.focusModeEnabled = focusModeEnabled
+        store.sentenceLeadEnabled = sentenceLeadEnabled
         store.paragraphCharIndent = firstLineIndentEnabled
         store.fullWidthSpaceIndentEnabled = fullWidthSpaceIndentEnabled
         store.paragraphBlankLine = autoBlankLineEnabled
@@ -110,6 +112,7 @@ data class LayoutOptions(
             chapterTitleColorArgb = store.chapterTitleColor,
             scrollbarAlwaysVisible = store.scrollbarAlwaysVisible,
             focusModeEnabled = store.focusModeEnabled,
+            sentenceLeadEnabled = store.sentenceLeadEnabled,
             firstLineIndentEnabled = store.paragraphCharIndent,
             fullWidthSpaceIndentEnabled = store.fullWidthSpaceIndentEnabled,
             autoBlankLineEnabled = store.paragraphBlankLine,
@@ -171,6 +174,19 @@ fun LayoutFormatSheet(
                 onValueChange = { value ->
                     update { it.copy(letterSpacingSp = value) }
                 },
+            )
+            SwitchRow(
+                label = "句子首字加粗放大",
+                checked = layout.sentenceLeadEnabled,
+                onCheckedChange = { value ->
+                    update { it.copy(sentenceLeadEnabled = value) }
+                },
+            )
+            Text(
+                "每句第一个字加粗并放大一档，标题与代码块不受影响",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
             )
 
             GroupLabel("标题")

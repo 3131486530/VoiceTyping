@@ -1,5 +1,7 @@
 package com.voicetyping.app.feature.bookshelf
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -104,6 +107,15 @@ fun BookshelfScreen(
     var renamingBook by remember { mutableStateOf<BookMeta?>(null) }
     var renameTitle by remember { mutableStateOf("") }
     var deletingBook by remember { mutableStateOf<BookMeta?>(null) }
+    // 选图期间记住封面要写给哪本书：系统选择器返回时没有书籍上下文。
+    var pendingCoverBookId by remember { mutableStateOf<String?>(null) }
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val targetBookId = pendingCoverBookId
+        pendingCoverBookId = null
+        if (uri != null && targetBookId != null) {
+            viewModel.saveCover(targetBookId, uri)
+        }
+    }
     var movingBook by remember { mutableStateOf<BookMeta?>(null) }
     var managingGroups by remember { mutableStateOf(false) }
     var deletingGroup by remember { mutableStateOf<BookGroup?>(null) }
@@ -260,9 +272,13 @@ fun BookshelfScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(visibleBooks, key = { it.id }) { book ->
+                        val coverPath = remember(book.id, book.coverFile) {
+                            viewModel.coverPath(book.id, book.coverFile)
+                        }
                         Box {
                             BookCard(
                                 book = book,
+                                coverPath = coverPath,
                                 selected = selectedIds.contains(book.id),
                                 selectionMode = selectionMode,
                                 onClick = {
@@ -310,6 +326,24 @@ fun BookshelfScreen(
                                         movingBook = book
                                     },
                                 )
+                                DropdownMenuItem(
+                                    text = { Text(if (book.coverFile == null) "设置封面" else "更换封面") },
+                                    onClick = {
+                                        menuBookId = null
+                                        pendingCoverBookId = book.id
+                                        // image/* 同时涵盖静态图与动图（GIF、动图 WebP）。
+                                        coverPicker.launch(arrayOf("image/*"))
+                                    },
+                                )
+                                if (book.coverFile != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("移除封面") },
+                                        onClick = {
+                                            menuBookId = null
+                                            viewModel.removeCover(book.id)
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("删除") },
                                     onClick = {
@@ -468,6 +502,7 @@ fun BookshelfScreen(
 @Composable
 private fun BookCard(
     book: BookMeta,
+    coverPath: String?,
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
@@ -486,57 +521,66 @@ private fun BookCard(
             },
         ),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(16.dp),
+                .padding(14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = book.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (selectionMode) {
-                    Icon(
-                        imageVector = if (selected) {
-                            Icons.Filled.CheckCircle
-                        } else {
-                            Icons.Outlined.RadioButtonUnchecked
-                        },
-                        contentDescription = null,
-                        tint = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        },
-                        modifier = Modifier.size(20.dp),
+            // 封面定宽、按卡片高度撑满并等比裁切；没有封面时组件自己回退到占位图案。
+            BookCover(
+                path = coverPath,
+                modifier = Modifier.width(66.dp).fillMaxHeight(),
+                corner = 12.dp,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                } else {
-                    IconButton(onClick = onMore, modifier = Modifier.size(28.dp)) {
+                    if (selectionMode) {
                         Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "更多操作",
-                            modifier = Modifier.size(18.dp),
+                            imageVector = if (selected) {
+                                Icons.Filled.CheckCircle
+                            } else {
+                                Icons.Outlined.RadioButtonUnchecked
+                            },
+                            contentDescription = null,
+                            tint = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            },
+                            modifier = Modifier.size(20.dp),
                         )
+                    } else {
+                        IconButton(onClick = onMore, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "更多操作",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "${book.chapterCount} 章 · ${formatWordCount(book.wordCount)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = formatUpdatedAt(book.updatedAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "${book.chapterCount} 章 · ${formatWordCount(book.wordCount)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = formatUpdatedAt(book.updatedAt),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

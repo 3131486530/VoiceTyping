@@ -14,6 +14,8 @@ data class BookMeta(
     val deletedAt: Long? = null,
     /** 所属分组 id；null 表示未分组。 */
     val groupId: String? = null,
+    /** 封面文件名（位于本书目录下，含扩展名，如 cover.gif）；null 表示未设置封面。 */
+    val coverFile: String? = null,
 )
 
 /** 书架分组。书籍通过 BookMeta.groupId 关联，删组不动作品数据。 */

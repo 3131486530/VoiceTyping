@@ -13,6 +13,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +51,7 @@ fun applyMdAction(
     action: MdAction,
     palette: MdPalette,
     tintProvider: (String) -> List<MdTextTint> = { emptyList() },
+    leadStyle: SpanStyle? = null,
 ) {
     val current = state.text.toString()
     val result = MarkdownEditor.apply(current, state.selection, action)
@@ -61,7 +63,7 @@ fun applyMdAction(
     state.edit {
         if (newText != current) replace(0, length, newText)
         selection = newSelection
-        applyMarkdownStyles(palette, tintProvider(newText))
+        applyMarkdownStyles(palette, tintProvider(newText), leadStyle)
     }
 }
 
@@ -72,6 +74,7 @@ fun MarkdownToolbar(
     palette: MdPalette,
     modifier: Modifier = Modifier,
     tintProvider: (String) -> List<MdTextTint> = { emptyList() },
+    leadStyle: SpanStyle? = null,
 ) {
     val scrollState = rememberScrollState()
     Row(
@@ -83,7 +86,7 @@ fun MarkdownToolbar(
     ) {
         mdToolEntries.forEach { entry ->
             Surface(
-                onClick = { applyMdAction(state, entry.action, palette, tintProvider) },
+                onClick = { applyMdAction(state, entry.action, palette, tintProvider, leadStyle) },
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {

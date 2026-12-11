@@ -101,6 +101,7 @@ import com.voicetyping.app.feature.markdown.applyMarkdownStyles
 import com.voicetyping.app.feature.markdown.MarkdownToolbar
 import com.voicetyping.app.feature.markdown.MdPalette
 import com.voicetyping.app.feature.markdown.MdTextTint
+import com.voicetyping.app.feature.markdown.sentenceLeadStyle
 import com.voicetyping.app.feature.namegen.NameGenSheet
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -227,6 +228,10 @@ fun WriterScreen(
             }
         }
     }
+    // 句子首字加粗放大：开关关闭时为 null，样式层整段跳过，不产生额外 span
+    val mdLeadStyle = remember(layout.sentenceLeadEnabled, fontSizeSp) {
+        sentenceLeadStyle(layout.sentenceLeadEnabled, fontSizeSp)
+    }
     val matches = remember(editorText, findQuery, caseSensitive) {
         findMatches(editorText, findQuery, caseSensitive)
     }
@@ -334,7 +339,7 @@ fun WriterScreen(
         fieldState.edit {
             replace(0, length, output.text)
             selection = TextRange(output.cursorOffset.coerceIn(0, output.text.length))
-            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()))
+            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle)
         }
         localMessage = "已按规则整理段落"
     }
@@ -349,7 +354,7 @@ fun WriterScreen(
             val end = selection.end.coerceIn(start, length)
             replace(start, end, raw)
             selection = TextRange((start + caretOffset).coerceIn(start, start + raw.length))
-            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()))
+            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle)
         }
     }
 
@@ -540,7 +545,7 @@ fun WriterScreen(
                             fieldState.edit {
                                 replace(range.first, range.last + 1, replaceQuery)
                                 selection = TextRange(range.first + replaceQuery.length)
-                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()))
+                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle)
                             }
                         }
                     },
@@ -550,7 +555,7 @@ fun WriterScreen(
                                 for (range in matches.asReversed()) {
                                     replace(range.first, range.last + 1, replaceQuery)
                                 }
-                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()))
+                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()), mdLeadStyle)
                             }
                             matchIndex = 0
                         }
@@ -620,6 +625,7 @@ fun WriterScreen(
                     palette = mdPalette,
                     modifier = Modifier.fillMaxWidth(),
                     tintProvider = mdTintProvider,
+                    leadStyle = mdLeadStyle,
                 )
             }
             if (layout.quickInputVisible) {
@@ -1055,6 +1061,10 @@ private fun ChapterEditor(
     var lastReported by remember { mutableStateOf(text) }
     // 记录最近一次已同步样式的正文，用来判断兜底监听是否需要重算。
     val styleSyncedText = remember { AtomicReference("") }
+    // 句子首字加粗放大：开关关闭时为 null，样式层整段跳过
+    val leadStyle = remember(layout.sentenceLeadEnabled, fontSizeSp) {
+        sentenceLeadStyle(layout.sentenceLeadEnabled, fontSizeSp)
+    }
 
     LaunchedEffect(text, mdPalette) {
         if (fieldState.text.toString() != text) {
@@ -1063,15 +1073,17 @@ private fun ChapterEditor(
             fieldState.edit {
                 replace(0, length, text)
                 selection = TextRange(text.length)
-                applyMarkdownStyles(mdPalette, tintProvider(text))
+                applyMarkdownStyles(mdPalette, tintProvider(text), leadStyle)
             }
             styleSyncedText.set(text)
         }
     }
     // 高亮配置（对话高亮、自定义词库与颜色）变化时，正文没动但着色要跟着变。
-    LaunchedEffect(tintProvider, mdPalette) {
+    LaunchedEffect(tintProvider, mdPalette, leadStyle) {
         if (fieldState.text.isNotEmpty()) {
-            fieldState.edit { applyMarkdownStyles(mdPalette, tintProvider(asCharSequence().toString())) }
+            fieldState.edit {
+                applyMarkdownStyles(mdPalette, tintProvider(asCharSequence().toString()), leadStyle)
+            }
         }
     }
     // 兜底：常规输入走 InputTransformation 已同步样式，这里只处理自动替换这类内部改写，
@@ -1079,7 +1091,7 @@ private fun ChapterEditor(
     LaunchedEffect(fieldState, mdPalette) {
         snapshotFlow { fieldState.text.toString() }.collect { value ->
             if (value != styleSyncedText.get()) {
-                fieldState.edit { applyMarkdownStyles(mdPalette, tintProvider(value)) }
+                fieldState.edit { applyMarkdownStyles(mdPalette, tintProvider(value), leadStyle) }
                 styleSyncedText.set(value)
             }
         }
@@ -1162,13 +1174,13 @@ private fun ChapterEditor(
                     state = fieldState,
                     // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
                     // 也不会出现"先一帧纯文本再补样式"的闪烁。
-                    inputTransformation = remember(mdPalette, tintProvider, pairSymbols, styleSyncedText) {
+                    inputTransformation = remember(mdPalette, tintProvider, pairSymbols, styleSyncedText, leadStyle) {
                         InputTransformation {
                             // 回车先按"跳出符号对 / 有序列表接序"处理，再按最终正文重算样式，
                             // 三件事都在同一个事务里，不会先闪一帧纯文本。
                             applySmartLineBreak(styleSyncedText.get(), pairSymbols)
                             val currentText = asCharSequence().toString()
-                            applyMarkdownStyles(mdPalette, tintProvider(currentText))
+                            applyMarkdownStyles(mdPalette, tintProvider(currentText), leadStyle)
                             styleSyncedText.set(currentText)
                         }
                     },

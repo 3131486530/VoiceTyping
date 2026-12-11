@@ -129,6 +129,73 @@ class BookStore(context: Context) {
     }
 
     /** 移入回收站。 */
+    /**
+     * 保存封面：原始字节落成书目录下的 cover.<ext>，再回写 book.json 的 coverFile。
+     *
+     * 旧封面（可能是另一种格式）在同一把锁内先删后写，书目录里不会残留多份封面；
+     * 写盘仍走 .tmp + rename，避免中途被杀留下半张图。
+     */
+    suspend fun saveCover(bookId: String, bytes: ByteArray, extension: String): Boolean =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                if (bytes.isEmpty()) return@withLock false
+                val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock false
+                val dir = bookDir(bookId)
+                if (!dir.isDirectory && !dir.mkdirs()) return@withLock false
+                index.book.coverFile?.let { old -> File(dir, old).takeIf { it.isFile }?.delete() }
+                val name = "cover.${sanitizeExtension(extension)}"
+                val target = File(dir, name)
+                val tmp = File(dir, "$name.tmp")
+                val ok = runCatching {
+                    tmp.outputStream().use { it.write(bytes) }
+                    target.delete()
+                    tmp.renameTo(target)
+                }.getOrDefault(false)
+                if (!ok) return@withLock false
+                writeIndex(
+                    bookId,
+                    index.copy(
+                        book = index.book.copy(
+                            coverFile = name,
+                            updatedAt = System.currentTimeMillis(),
+                        ),
+                    ),
+                )
+                true
+            }
+        }
+
+    /** 移除封面：删掉文件并清空 book.json 里的记录。 */
+    suspend fun clearCover(bookId: String): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val index = runCatching { readIndex(bookId) }.getOrNull() ?: return@withLock false
+            index.book.coverFile?.let { old -> File(bookDir(bookId), old).takeIf { it.isFile }?.delete() }
+            writeIndex(
+                bookId,
+                index.copy(
+                    book = index.book.copy(
+                        coverFile = null,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                ),
+            )
+            true
+        }
+    }
+
+    /** 封面绝对路径；没有封面文件时返回 null，界面据此回退到默认卡片样式。 */
+    fun coverPath(bookId: String, coverFile: String?): String? {
+        val name = coverFile ?: return null
+        val file = File(bookDir(bookId), name)
+        return if (file.isFile) file.absolutePath else null
+    }
+
+    /** 扩展名只保留字母数字，避免把外部传入的字符串拼成异常文件名。 */
+    private fun sanitizeExtension(raw: String): String {
+        val cleaned = raw.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }
+        return cleaned.ifEmpty { "img" }
+    }
+
     /** 把作品移动到指定分组；groupId 为 null 表示移回未分组。 */
     suspend fun setGroup(bookId: String, groupId: String?): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {

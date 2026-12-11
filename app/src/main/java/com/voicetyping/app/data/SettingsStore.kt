@@ -162,6 +162,13 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_FOCUS_MODE, value).apply()
         }
 
+    /** 句子首字加粗放大：每句第一个可见字符加粗并放大一档 */
+    var sentenceLeadEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SENTENCE_LEAD, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SENTENCE_LEAD, value).apply()
+        }
+
     /** 首行缩进是否用全角空格实现 */
     var fullWidthSpaceIndentEnabled: Boolean
         get() = prefs.getBoolean(KEY_SPACE_INDENT, false)
@@ -262,6 +269,7 @@ class SettingsStore(context: Context) {
         private const val KEY_TITLE_TOP_MARGIN = "layout_title_top_margin_dp"
         private const val KEY_SCROLLBAR_ALWAYS = "layout_scrollbar_always_visible"
         private const val KEY_FOCUS_MODE = "layout_focus_mode"
+        private const val KEY_SENTENCE_LEAD = "layout_sentence_lead_bold"
         private const val KEY_SPACE_INDENT = "paragraph_space_indent"
         private const val KEY_QUICK_INPUT_VISIBLE = "quick_input_visible"
         private const val KEY_HIGHLIGHT_CONFIG = "custom_highlight_config"
