@@ -106,7 +106,7 @@ fun SelectionFormatPopup(
                 IconButton(
                     onClick = {
                         state.toggleSpan(
-                            same = { it.fontWeight != null && it.fontWeight.weight >= 600 },
+                            same = { (it.fontWeight?.weight ?: 0) >= 600 },
                             style = { SpanStyle(fontWeight = FontWeight.Bold) },
                         )
                     },
