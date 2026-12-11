@@ -78,7 +78,8 @@ object ReaderPaginator {
         for (index in 0..lastParagraph) {
             val raw = paragraphs[index]
             val text = if (raw.isEmpty()) BLANK_LINE else raw
-            val prefix = if (raw.isEmpty()) "" else indentPrefix
+            // 正文里已经带段首全角空格（编辑器写入的真实缩进）时不再叠加
+            val prefix = if (raw.isEmpty() || raw.first().isWhitespace()) "" else indentPrefix
             val display = prefix + text
             val layout = measurer.measure(
                 text = AnnotatedString(display),
@@ -149,7 +150,7 @@ object ReaderPaginator {
         val text = if (paragraph.isEmpty()) BLANK_LINE else paragraph
         val start = block.start.coerceIn(0, text.length)
         val end = block.end.coerceIn(start, text.length)
-        val prefix = if (block.start == 0) indentPrefix else ""
+        val prefix = if (block.start == 0 && paragraph.firstOrNull()?.isWhitespace() != true) indentPrefix else ""
         return prefix + text.substring(start, end)
     }
 
