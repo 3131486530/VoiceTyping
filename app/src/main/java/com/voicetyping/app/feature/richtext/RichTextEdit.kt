@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.voicetyping.app.data.RichBody
 import com.voicetyping.app.data.RichParagraph
@@ -31,7 +32,7 @@ fun RichSpan.toSpanStyle(baseFontSizeSp: Float): SpanStyle = SpanStyle(
         else -> null
     },
     color = if (colorArgb != 0) Color(colorArgb) else Color.Unspecified,
-    fontSize = if (sizeScale != 1f) (baseFontSizeSp * sizeScale).sp else null,
+    fontSize = if (sizeScale != 1f) (baseFontSizeSp * sizeScale).sp else TextUnit.Unspecified,
 )
 
 fun richAlignOf(align: String): TextAlign = when (align) {
