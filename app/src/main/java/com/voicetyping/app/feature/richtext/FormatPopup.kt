@@ -1,5 +1,8 @@
 package com.voicetyping.app.feature.richtext
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,11 +30,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.IntOffset
@@ -87,6 +92,10 @@ fun SelectionFormatPopup(
     }
     if (textLength == 0) return
 
+    val context = LocalContext.current
+    val clipboard = remember(context) {
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val anchor = (selection.min).coerceIn(0, textLength - 1)
@@ -183,6 +192,42 @@ fun SelectionFormatPopup(
                         contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
                         Text("清除", style = MaterialTheme.typography.labelMedium)
+                    }
+                    // 系统文本菜单已经关掉，复制粘贴在这里补上，选中态就能直接用
+                    TextButton(
+                        onClick = {
+                            val current = state.selection
+                            val copied = state.text.toString()
+                                .substring(
+                                    current.min.coerceIn(0, state.text.length),
+                                    current.max.coerceIn(0, state.text.length),
+                                )
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("正文", copied))
+                        },
+                        modifier = Modifier.height(BUTTON_SIZE_DP.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text("复制", style = MaterialTheme.typography.labelMedium)
+                    }
+                    TextButton(
+                        onClick = {
+                            val pasted = clipboard?.primaryClip
+                                ?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)
+                                ?.coerceToText(context)
+                                ?.toString()
+                            if (!pasted.isNullOrEmpty()) {
+                                val current = state.selection
+                                state.edit {
+                                    replace(current.min, current.max, pasted)
+                                }
+                                onStylesChanged()
+                            }
+                        },
+                        modifier = Modifier.height(BUTTON_SIZE_DP.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text("粘贴", style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 Row(
