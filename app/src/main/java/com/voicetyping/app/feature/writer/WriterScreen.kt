@@ -101,6 +101,7 @@ fun WriterScreen(
     bookId: String,
     onBack: () -> Unit,
     onOpenOutline: () -> Unit,
+    onOpenReader: (chapterId: String?) -> Unit,
     viewModel: WriterViewModel = viewModel(factory = WriterViewModel.factory(bookId)),
 ) {
     val chapters by viewModel.chapters.collectAsStateWithLifecycle()
@@ -391,6 +392,14 @@ fun WriterScreen(
                                     showFormatMenu = false
                                     viewModel.flushNow()
                                     onOpenOutline()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("阅读模式") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    viewModel.flushNow()
+                                    onOpenReader(currentChapterId)
                                 },
                             )
                             DropdownMenuItem(
