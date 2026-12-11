@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.CropFree
@@ -44,7 +45,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -625,16 +625,29 @@ fun BoardScreen(
             title = { Text("白板设置") },
             text = {
                 Column {
-                    Text(
-                        text = "节点字号 ${fontSizeSp.roundToInt()}",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Slider(
-                        value = fontSizeSp,
-                        onValueChange = { settings.updateFontSize(it) },
-                        valueRange = BoardSettingsStore.MIN_FONT..BoardSettingsStore.MAX_FONT,
-                        steps = 13,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(text = "节点字号", style = MaterialTheme.typography.bodyMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                settings.updateFontSize(settings.fontSizeSp - 1f)
+                            }) {
+                                Icon(Icons.Filled.Remove, contentDescription = "减小字号")
+                            }
+                            Text(
+                                text = fontSizeSp.roundToInt().toString(),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            IconButton(onClick = {
+                                settings.updateFontSize(settings.fontSizeSp + 1f)
+                            }) {
+                                Icon(Icons.Filled.Add, contentDescription = "增大字号")
+                            }
+                        }
+                    }
                     SettingRow("显示网格点", settings.showGrid) { settings.updateShowGrid(it) }
                     SettingRow("显示连线说明", settings.showEdgeLabel) { settings.updateShowEdgeLabel(it) }
                     SettingRow("显示箭头", settings.showArrow) { settings.updateShowArrow(it) }
