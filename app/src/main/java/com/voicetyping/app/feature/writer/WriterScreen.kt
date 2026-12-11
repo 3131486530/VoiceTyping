@@ -1200,6 +1200,10 @@ private fun ChapterEditor(
                     layoutResult = textLayoutResult,
                     baseFontSizeSp = fontSizeSp,
                     visible = showFormatBar,
+                    onStylesChanged = {
+                        lastReported = fieldState.text.toString()
+                        onBodyChange(fieldState.collectRichBody(fontSizeSp))
+                    },
                     onDismiss = { showFormatBar = false },
                 )
 

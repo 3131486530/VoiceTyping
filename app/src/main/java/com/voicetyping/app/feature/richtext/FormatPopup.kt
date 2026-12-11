@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.voicetyping.app.data.RichSpan
 import kotlin.math.roundToInt
 
 private const val POPUP_HEIGHT_DP = 56f
@@ -60,6 +61,7 @@ fun SelectionFormatPopup(
     layoutResult: TextLayoutResult?,
     baseFontSizeSp: Float,
     visible: Boolean,
+    onStylesChanged: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
@@ -70,6 +72,11 @@ fun SelectionFormatPopup(
     val current = state.currentSelectionSpan(baseFontSizeSp)
     val activeTint = MaterialTheme.colorScheme.primary
     val idleTint = MaterialTheme.colorScheme.onSurfaceVariant
+    // 改样式不一定会改文本，改完主动上报一次，否则样式要等下次输入才落盘。
+    val apply: ((RichSpan) -> RichSpan) -> Unit = { transform ->
+        state.applySelectionSpan(baseFontSizeSp, transform)
+        onStylesChanged()
+    }
     if (textLength == 0) return
 
     val density = LocalDensity.current
@@ -115,7 +122,7 @@ fun SelectionFormatPopup(
             ) {
                 IconButton(
                     onClick = {
-                        state.applySelectionSpan(baseFontSizeSp) { it.copy(bold = !it.bold) }
+                        apply { it.copy(bold = !it.bold) }
                     },
                 ) {
                     Icon(
@@ -126,7 +133,7 @@ fun SelectionFormatPopup(
                 }
                 IconButton(
                     onClick = {
-                        state.applySelectionSpan(baseFontSizeSp) { it.copy(italic = !it.italic) }
+                        apply { it.copy(italic = !it.italic) }
                     },
                 ) {
                     Icon(
@@ -137,7 +144,7 @@ fun SelectionFormatPopup(
                 }
                 IconButton(
                     onClick = {
-                        state.applySelectionSpan(baseFontSizeSp) { it.copy(underline = !it.underline) }
+                        apply { it.copy(underline = !it.underline) }
                     },
                 ) {
                     Icon(
@@ -148,7 +155,7 @@ fun SelectionFormatPopup(
                 }
                 IconButton(
                     onClick = {
-                        state.applySelectionSpan(baseFontSizeSp) { it.copy(strike = !it.strike) }
+                        apply { it.copy(strike = !it.strike) }
                     },
                 ) {
                     Icon(
@@ -159,7 +166,7 @@ fun SelectionFormatPopup(
                 }
                 TextButton(
                     onClick = {
-                        state.applySelectionSpan(baseFontSizeSp) {
+                        apply {
                             it.copy(sizeScale = (it.sizeScale - 0.12f).coerceIn(0.75f, 2.5f))
                         }
                     },
@@ -168,7 +175,7 @@ fun SelectionFormatPopup(
                 }
                 TextButton(
                     onClick = {
-                        state.applySelectionSpan(baseFontSizeSp) {
+                        apply {
                             it.copy(sizeScale = (it.sizeScale + 0.12f).coerceIn(0.75f, 2.5f))
                         }
                     },
@@ -183,11 +190,16 @@ fun SelectionFormatPopup(
                             .clip(CircleShape)
                             .background(Color(argb))
                             .clickable {
-                                state.applySelectionSpan(baseFontSizeSp) { it.copy(colorArgb = argb) }
+                                apply { it.copy(colorArgb = argb) }
                             },
                     )
                 }
-                TextButton(onClick = { state.clearSelectionStyles() }) {
+                TextButton(
+                    onClick = {
+                        state.clearSelectionStyles()
+                        onStylesChanged()
+                    },
+                ) {
                     Text("清除", style = MaterialTheme.typography.labelLarge)
                 }
             }
