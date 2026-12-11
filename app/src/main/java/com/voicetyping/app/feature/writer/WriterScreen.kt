@@ -108,6 +108,8 @@ import com.voicetyping.app.feature.richtext.collectRichBody
 import com.voicetyping.app.feature.richtext.applyFirstLineIndentAfterEnter
 import com.voicetyping.app.feature.richtext.normalizeFirstLineIndent
 import com.voicetyping.app.feature.richtext.restoreRichBody
+import com.voicetyping.app.feature.richtext.ensureParagraphIndent
+import com.voicetyping.app.feature.richtext.paragraphIndentMissing
 import com.voicetyping.app.feature.namegen.NameGenSheet
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -1081,6 +1083,18 @@ private fun ChapterEditor(
     }
 
     LaunchedEffect(layout.firstLineIndentEnabled) { syncFirstLineIndent() }
+
+    // 新章节的第一段没有"回车"动作，回车补缩进那条路永远覆盖不到它；
+    // 这里在输入法组词结束、且光标所在段缺缩进时就地补一次，只动当前段不碰全篇。
+    LaunchedEffect(fieldState) {
+        snapshotFlow { fieldState.text.length to fieldState.composition }
+            .collect { (_, composing) ->
+                if (composing != null || !layout.firstLineIndentEnabled) return@collect
+                if (!fieldState.paragraphIndentMissing()) return@collect
+                // 只补当前段的字符；落盘交给下面监听 fieldState 的保存逻辑
+                fieldState.edit { ensureParagraphIndent() }
+            }
+    }
     // 切章 / 导入：整章连同样式一起恢复，正文与样式在同一个 edit 事务里提交
     LaunchedEffect(richBody) {
         val current = fieldState.text.toString()

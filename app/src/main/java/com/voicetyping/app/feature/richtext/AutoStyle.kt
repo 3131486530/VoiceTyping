@@ -123,14 +123,13 @@ data class AutoStyleConfig(
     val tints: List<TextTint> = emptyList(),
 )
 
-/** 句末标点：这些字符之后重新起句，下一个可见字符按句首处理。 */
-private const val SENTENCE_END = "。！？!?；;…"
-
-/** 句首前允许出现的装饰字符：引号、括号、破折号、顿号逗号等。这些字符不该被放大，
- * 也不能因为它们占住了"句首"位置而让后面的真正文字失去放大。 */
-private const val LEAD_SKIP = "“”\"'‘’「」『』（）()《》〈〉【】[]—-…·、，,：:"
-
-private fun isLeadDecor(c: Char): Boolean = LEAD_SKIP.indexOf(c) >= 0
+/**
+ * 句首放大只认真的文字：汉字、字母、数字。
+ * 其余一切字符——句号、逗号、顿号、冒号、分号、感叹号、问号、省略号、破折号、
+ * 引号、括号、书名号、各种空白——都当作断句符号。
+ * 于是逗号后面的那句首字同样会放大，不再只有每段第一句生效。
+ */
+private fun isLeadText(c: Char): Boolean = c.isLetterOrDigit()
 
 private const val LEAD_SCALE = 1.24f
 
@@ -177,32 +176,64 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
     }
 }
 
-/** 纯空白段不需要缩进：段里只有空格、全角空格、制表符时视为空行。 */
-private fun isSpace(char: Char): Boolean = char == ' ' || char == '\u3000' || char == '\t'
+/** 光标所在段是否缺缩进（段里有正文但段首不是恰好两个全角空格）。 */
+fun TextFieldState.paragraphIndentMissing(indent: String = FIRST_LINE_INDENT): Boolean {
+    val sel = selection
+    if (!sel.collapsed) return false
+    val t = text
+    var start = sel.start.coerceIn(0, t.length)
+    while (start > 0 && t[start - 1] != '\n') start--
+    var blankEnd = start
+    while (blankEnd < t.length && isIndentBlank(t[blankEnd])) blankEnd++
+    // 空段落（段内没有正文）不补，避免在空行上留下空白
+    if (blankEnd >= t.length || t[blankEnd] == '\n') return false
+    if (blankEnd - start == indent.length && t.length >= start + indent.length) {
+        return t.substring(start, start + indent.length) != indent
+    }
+    return true
+}
 
-/** 每句第一个可见字符加粗放大；空白字符不参与，标点本身也不放大。 */
+/**
+ * 就地给光标所在段补上缩进。新章节第一段没有"回车"动作，
+ * 靠 [applyFirstLineIndentAfterEnter] 永远覆盖不到，用这个补第一段。
+ */
+fun TextFieldBuffer.ensureParagraphIndent(indent: String = FIRST_LINE_INDENT): Boolean {
+    if (indent.isEmpty()) return false
+    val sel = selection
+    if (!sel.collapsed) return false
+    val text = asCharSequence()
+    var start = sel.start.coerceIn(0, length)
+    while (start > 0 && text[start - 1] != '\n') start--
+    var blankEnd = start
+    while (blankEnd < length && isIndentBlank(text[blankEnd])) blankEnd++
+    if (blankEnd >= length || text[blankEnd] == '\n') return false
+    if (blankEnd - start == indent.length && text.length >= start + indent.length &&
+        text.substring(start, start + indent.length) == indent
+    ) {
+        return false
+    }
+    replace(start, blankEnd, indent)
+    val caret = (sel.start - (blankEnd - start) + indent.length).coerceIn(0, length)
+    selection = TextRange(caret)
+    return true
+}
+
+/** 每个断句点之后的第一个文字加粗放大；标点本身不放大。 */
 private fun TextFieldBuffer.applySentenceLead(start: Int, end: Int, size: TextUnit) {
-    val heads = ArrayList<Int>(4)
-    var index = start
+    val heads = ArrayList<Int>(8)
     var atSentenceStart = true
+    var index = start
     while (index < end) {
         val char = charAt(index)
-        // 句首位置上的空白和引号/括号之类装饰字符直接跨过，继续找这句真正的第一个字：
-        // 否则放大落在看不见的引号上，看起来就像"只有第一句生效"。
-        if (atSentenceStart && (isSpace(char) || isLeadDecor(char))) {
-            if (SENTENCE_END.indexOf(char) >= 0) atSentenceStart = true
-            index++
-            continue
+        if (isLeadText(char)) {
+            if (atSentenceStart) {
+                heads.add(index)
+                atSentenceStart = false
+            }
+        } else {
+            // 标点、符号、空白一律断句：它后面第一个文字就是新的句首
+            atSentenceStart = true
         }
-        if (isSpace(char)) {
-            index++
-            continue
-        }
-        if (atSentenceStart) {
-            heads.add(index)
-            atSentenceStart = false
-        }
-        if (SENTENCE_END.indexOf(char) >= 0) atSentenceStart = true
         index++
     }
     // 每句的句首都收齐后再统一落样式，从后往前插入：区间表每次插入都会重排，
