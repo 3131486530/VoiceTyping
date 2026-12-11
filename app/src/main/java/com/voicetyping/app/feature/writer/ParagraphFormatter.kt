@@ -8,8 +8,6 @@ data class ParagraphFormatOptions(
     val breakMarks: String,
     /** 是否忽略原有换行、把整篇当作一段重新断句 */
     val reflow: Boolean,
-    /** 是否用两个全角空格实现首行缩进 */
-    val useCharIndent: Boolean,
     /** 段落之间是否插入空行 */
     val blankLineBetween: Boolean,
 ) {
@@ -18,7 +16,6 @@ data class ParagraphFormatOptions(
             breakEnabled = store.paragraphBreakEnabled,
             breakMarks = store.paragraphBreakMarks,
             reflow = store.paragraphReflowEnabled,
-            useCharIndent = store.paragraphCharIndent,
             blankLineBetween = store.paragraphBlankLine,
         )
     }
@@ -38,7 +35,6 @@ object ParagraphFormatter {
     val BREAK_MARK_OPTIONS = listOf("。", "！", "？", "…", "；", "”", "）", "】", "》", "」", "』")
 
     private const val BREAK_CLOSERS = "”’」』）】》"
-    private const val INDENT = "\u3000\u3000"
 
     fun formatText(text: String, options: ParagraphFormatOptions): String =
         format(text, options, -1).text
@@ -61,7 +57,6 @@ object ParagraphFormatter {
             if (index > 0) {
                 write(if (options.blankLineBetween) "\n\n" else "\n", line.start)
             }
-            if (options.useCharIndent) write(INDENT, line.start)
             line.text.forEachIndexed { i, char -> write(char.toString(), line.sources[i]) }
         }
 

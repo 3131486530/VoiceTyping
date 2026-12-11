@@ -74,10 +74,15 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_REFLOW_ENABLED, value).apply()
         }
 
-    var paragraphCharIndent: Boolean
-        get() = prefs.getBoolean(KEY_CHAR_INDENT, true)
+    /**
+     * 首行缩进开关：只控制编辑器的段落样式，正文里不会写入任何空格。
+     *
+     * 与段落整理彻底解耦，避免"整理时塞全角空格、样式层又让位"导致缩进变成可删除字符。
+     */
+    var firstLineIndentStyle: Boolean
+        get() = prefs.getBoolean(KEY_FIRST_LINE_INDENT, true)
         set(value) {
-            prefs.edit().putBoolean(KEY_CHAR_INDENT, value).apply()
+            prefs.edit().putBoolean(KEY_FIRST_LINE_INDENT, value).apply()
         }
 
     var paragraphBlankLine: Boolean
@@ -176,13 +181,6 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_PAIR_JUMP, value).apply()
         }
 
-    /** 首行缩进是否用全角空格实现 */
-    var fullWidthSpaceIndentEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SPACE_INDENT, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_SPACE_INDENT, value).apply()
-        }
-
     /** 快捷输入栏是否默认展开 */
     /** 自定义高亮配置（JSON，分组结构），解析失败按空配置处理 */
     var highlightConfigJson: String?
@@ -266,7 +264,7 @@ class SettingsStore(context: Context) {
         private const val KEY_BREAK_ENABLED = "paragraph_break_enabled"
         private const val KEY_BREAK_MARKS = "paragraph_break_marks"
         private const val KEY_REFLOW_ENABLED = "paragraph_reflow_enabled"
-        private const val KEY_CHAR_INDENT = "paragraph_char_indent"
+        private const val KEY_FIRST_LINE_INDENT = "layout_first_line_indent"
         private const val KEY_BLANK_LINE = "paragraph_blank_line"
         private const val KEY_LETTER_SPACING = "letter_spacing_sp"
         private const val KEY_TOP_MARGIN = "layout_top_margin_percent"
@@ -278,7 +276,6 @@ class SettingsStore(context: Context) {
         private const val KEY_FOCUS_MODE = "layout_focus_mode"
         private const val KEY_SENTENCE_LEAD = "layout_sentence_lead_bold"
         private const val KEY_PAIR_JUMP = "editor_pair_symbol_jump"
-        private const val KEY_SPACE_INDENT = "paragraph_space_indent"
         private const val KEY_QUICK_INPUT_VISIBLE = "quick_input_visible"
         private const val KEY_HIGHLIGHT_CONFIG = "custom_highlight_config"
         private const val KEY_DIALOGUE_HIGHLIGHT = "dialogue_highlight_enabled"

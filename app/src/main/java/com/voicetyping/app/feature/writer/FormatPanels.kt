@@ -75,8 +75,6 @@ data class LayoutOptions(
     val sentenceLeadEnabled: Boolean = false,
     val pairJumpEnabled: Boolean = true,
     val firstLineIndentEnabled: Boolean = true,
-    val fullWidthSpaceIndentEnabled: Boolean = false,
-    val autoBlankLineEnabled: Boolean = false,
     val quickInputVisible: Boolean = true,
 ) {
     /** 写回偏好，界面每次改动都会调用。 */
@@ -94,9 +92,7 @@ data class LayoutOptions(
         store.focusModeEnabled = focusModeEnabled
         store.sentenceLeadEnabled = sentenceLeadEnabled
         store.pairJumpEnabled = pairJumpEnabled
-        store.paragraphCharIndent = firstLineIndentEnabled
-        store.fullWidthSpaceIndentEnabled = fullWidthSpaceIndentEnabled
-        store.paragraphBlankLine = autoBlankLineEnabled
+        store.firstLineIndentStyle = firstLineIndentEnabled
         store.quickInputVisible = quickInputVisible
     }
 
@@ -116,9 +112,7 @@ data class LayoutOptions(
             focusModeEnabled = store.focusModeEnabled,
             sentenceLeadEnabled = store.sentenceLeadEnabled,
             pairJumpEnabled = store.pairJumpEnabled,
-            firstLineIndentEnabled = store.paragraphCharIndent,
-            fullWidthSpaceIndentEnabled = store.fullWidthSpaceIndentEnabled,
-            autoBlankLineEnabled = store.paragraphBlankLine,
+            firstLineIndentEnabled = store.firstLineIndentStyle,
             quickInputVisible = store.quickInputVisible,
         )
     }
@@ -315,13 +309,6 @@ fun LayoutFormatSheet(
                     update { it.copy(firstLineIndentEnabled = value) }
                 },
             )
-            SwitchRow(
-                label = "自动空行",
-                checked = layout.autoBlankLineEnabled,
-                onCheckedChange = { value ->
-                    update { it.copy(autoBlankLineEnabled = value) }
-                },
-            )
 
             Divider()
             GroupLabel("布局")
@@ -404,7 +391,6 @@ fun ParagraphFormatSheet(
     var breakEnabled by remember { mutableStateOf(store.paragraphBreakEnabled) }
     var marks by remember { mutableStateOf(store.paragraphBreakMarks) }
     var reflow by remember { mutableStateOf(store.paragraphReflowEnabled) }
-    var charIndent by remember { mutableStateOf(store.paragraphCharIndent) }
     var blankLine by remember { mutableStateOf(store.paragraphBlankLine) }
     var customMark by remember { mutableStateOf("") }
 
@@ -522,15 +508,12 @@ fun ParagraphFormatSheet(
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
             )
-            SwitchRow(
-                label = "段首缩进两个字符",
-                checked = charIndent,
-                onCheckedChange = {
-                    charIndent = it
-                    store.paragraphCharIndent = it
-                },
+            Text(
+                "首行缩进由正文排版里的开关控制，整理不会再往正文写入空格",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 6.dp),
             )
-            Spacer(Modifier.height(6.dp))
             SwitchRow(
                 label = "段落之间空一行",
                 checked = blankLine,
