@@ -158,10 +158,11 @@ fun TextFieldState.applySelectionSpan(baseFontSizeSp: Float, transform: (RichSpa
     edit {
         getSpanStyles(sel).forEach { removeStyle(it) }
         if (hasAny) {
+            // InsideOnly：样式止步于选区末尾，在选中的字后面接着写不会再沿用粗体/颜色
             addStyle(
                 spanStyle = style,
                 range = sel,
-                expandPolicy = ExpandPolicy.AtEnd,
+                expandPolicy = ExpandPolicy.InsideOnly,
             )
         }
     }

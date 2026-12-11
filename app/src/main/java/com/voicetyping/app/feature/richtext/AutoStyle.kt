@@ -41,21 +41,22 @@ private const val LEAD_SCALE = 1.24f
 fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
     return OutputTransformation {
         val originalLength = length
-        if (originalLength == 0) return@OutputTransformation
 
         // 1) 段首缩进。从后往前插，前面还没处理的段落索引就不会被撑开的长度带偏。
         val indentPoints = ArrayList<Int>()
         if (config.indentEnabled) {
             val starts = ArrayList<Int>()
             var start = 0
-            while (start < originalLength) {
+            while (true) {
                 var end = start
                 while (end < originalLength && charAt(end) != '\n') end++
-                // 纯空白行不缩进：空行本来就该是空的；
-                // 段首自己已经带了空格（老正文里遗留的全角空格）也不再加，避免叠成四字缩进
-                if (end > start && !isBlankRange(start, end) && !isSpace(charAt(start))) {
+                // 空段落、文末空段、整篇还是空的章节都算一个段，一律给缩进：
+                // 光标一进去就落在缩进后面，不用等输入内容才跳过去。
+                // 段首自己已经带了空格（老正文遗留的全角空格）就不再叠，避免出现四字缩进。
+                if (start >= originalLength || !isSpace(charAt(start))) {
                     starts.add(start)
                 }
+                if (end >= originalLength) break
                 start = end + 1
             }
             for (index in starts.indices.reversed()) {
@@ -102,16 +103,6 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
 
 /** 纯空白段不需要缩进：段里只有空格、全角空格、制表符时视为空行。 */
 private fun isSpace(char: Char): Boolean = char == ' ' || char == '\u3000' || char == '\t'
-
-private fun TextFieldBuffer.isBlankRange(start: Int, end: Int): Boolean {
-    var index = start
-    while (index < end) {
-        val char = charAt(index)
-        if (!isSpace(char)) return false
-        index++
-    }
-    return true
-}
 
 /** 每句第一个可见字符加粗放大；空白字符不参与，标点本身也不放大。 */
 private fun TextFieldBuffer.applySentenceLead(start: Int, end: Int, size: TextUnit) {
