@@ -6,6 +6,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.voicetyping.app.feature.board.BoardListScreen
+import com.voicetyping.app.feature.board.BoardScreen
 import com.voicetyping.app.feature.bookshelf.BookshelfScreen
 import com.voicetyping.app.feature.importer.ImportScreen
 import com.voicetyping.app.feature.outline.OutlineScreen
@@ -22,13 +24,20 @@ private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_IMPORT = "import"
 private const val ARG_BOOK_ID = "bookId"
 private const val ARG_CHAPTER_ID = "chapterId"
+private const val ARG_DOC_ID = "docId"
 private const val ROUTE_WRITER = "writer/{$ARG_BOOK_ID}"
 private const val ROUTE_OUTLINE = "outline/{$ARG_BOOK_ID}"
 private const val ROUTE_READER = "reader/{$ARG_BOOK_ID}?$ARG_CHAPTER_ID={$ARG_CHAPTER_ID}"
+private const val ROUTE_BOARDS = "boards/{$ARG_BOOK_ID}"
+private const val ROUTE_BOARD = "board/{$ARG_BOOK_ID}/{$ARG_DOC_ID}"
 
 private fun writerRoute(bookId: String): String = "writer/$bookId"
 
 private fun outlineRoute(bookId: String): String = "outline/$bookId"
+
+private fun boardsRoute(bookId: String): String = "boards/$bookId"
+
+private fun boardRoute(bookId: String, docId: String): String = "board/$bookId/$docId"
 
 private fun readerRoute(bookId: String, chapterId: String?): String =
     if (chapterId.isNullOrBlank()) {
@@ -81,6 +90,7 @@ fun VoiceTypingApp() {
                 bookId = bookId,
                 onBack = { navController.popBackStack() },
                 onOpenOutline = { navController.navigate(outlineRoute(bookId)) },
+                onOpenBoards = { navController.navigate(boardsRoute(bookId)) },
                 onOpenReader = { chapterId ->
                     navController.navigate(readerRoute(bookId, chapterId))
                 },
@@ -107,8 +117,34 @@ fun VoiceTypingApp() {
             route = ROUTE_OUTLINE,
             arguments = listOf(navArgument(ARG_BOOK_ID) { type = NavType.StringType }),
         ) { entry ->
+            val outlineBookId = entry.arguments?.getString(ARG_BOOK_ID).orEmpty()
             OutlineScreen(
+                bookId = outlineBookId,
+                onBack = { navController.popBackStack() },
+                onOpenBoards = { navController.navigate(boardsRoute(outlineBookId)) },
+            )
+        }
+        composable(
+            route = ROUTE_BOARDS,
+            arguments = listOf(navArgument(ARG_BOOK_ID) { type = NavType.StringType }),
+        ) { entry ->
+            val bookId = entry.arguments?.getString(ARG_BOOK_ID).orEmpty()
+            BoardListScreen(
+                bookId = bookId,
+                onBack = { navController.popBackStack() },
+                onOpenBoard = { docId -> navController.navigate(boardRoute(bookId, docId)) },
+            )
+        }
+        composable(
+            route = ROUTE_BOARD,
+            arguments = listOf(
+                navArgument(ARG_BOOK_ID) { type = NavType.StringType },
+                navArgument(ARG_DOC_ID) { type = NavType.StringType },
+            ),
+        ) { entry ->
+            BoardScreen(
                 bookId = entry.arguments?.getString(ARG_BOOK_ID).orEmpty(),
+                docId = entry.arguments?.getString(ARG_DOC_ID).orEmpty(),
                 onBack = { navController.popBackStack() },
             )
         }

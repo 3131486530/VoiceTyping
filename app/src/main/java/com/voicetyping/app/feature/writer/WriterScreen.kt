@@ -101,6 +101,7 @@ fun WriterScreen(
     bookId: String,
     onBack: () -> Unit,
     onOpenOutline: () -> Unit,
+    onOpenBoards: () -> Unit,
     onOpenReader: (chapterId: String?) -> Unit,
     viewModel: WriterViewModel = viewModel(factory = WriterViewModel.factory(bookId)),
 ) {
@@ -400,6 +401,14 @@ fun WriterScreen(
                                     showFormatMenu = false
                                     viewModel.flushNow()
                                     onOpenReader(currentChapterId)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("白板与关系图") },
+                                onClick = {
+                                    showFormatMenu = false
+                                    viewModel.flushNow()
+                                    onOpenBoards()
                                 },
                             )
                             DropdownMenuItem(

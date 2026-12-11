@@ -94,7 +94,7 @@ private fun headingLabel(level: Int): String = when (level) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OutlineScreen(bookId: String, onBack: () -> Unit) {
+fun OutlineScreen(bookId: String, onBack: () -> Unit, onOpenBoards: () -> Unit = {}) {
     val viewModel: OutlineViewModel = viewModel(factory = OutlineViewModel.factory(bookId))
     val rows by viewModel.rows.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
@@ -132,6 +132,12 @@ fun OutlineScreen(bookId: String, onBack: () -> Unit) {
                     }
                 },
                 actions = {
+                    IconButton(onClick = {
+                        viewModel.flushNow()
+                        onOpenBoards()
+                    }) {
+                        Icon(Icons.Filled.AccountTree, contentDescription = "白板与关系图")
+                    }
                     IconButton(onClick = { focusTarget = viewModel.addTopLevel() }) {
                         Icon(Icons.Filled.Add, contentDescription = "新建大纲节点")
                     }
