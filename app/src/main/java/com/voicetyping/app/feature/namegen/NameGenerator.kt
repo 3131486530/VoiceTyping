@@ -10,8 +10,8 @@ import kotlin.random.Random
  * 顿号为主，兼容换行与逗号，去空词条并去重且保持原有顺序。
  */
 object NameGenerator {
-    /** 每批生成的条数；结果区一行一个名字 */
-    const val BATCH_COUNT = 5
+    /** 每批生成的条数上限；结果区一行一个名字 */
+    const val BATCH_COUNT = 3
 
     /** 词条分隔符：顿号、中英文逗号与换行 */
     private val SEPARATORS = Regex("[\\r\\n、，,]+")

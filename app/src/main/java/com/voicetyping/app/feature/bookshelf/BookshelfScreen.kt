@@ -175,14 +175,6 @@ fun BookshelfScreen(
                 TopAppBar(
                     title = { Text("书架") },
                     actions = {
-                        if (books.isNotEmpty()) {
-                            Text(
-                                text = "${books.size} 部作品 · ${formatWordCount(books.sumOf { it.wordCount })}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(end = 8.dp),
-                            )
-                        }
                         IconButton(
                             onClick = {
                                 newTitle = ""

@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +70,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.voicetyping.app.data.SettingsStore
+import com.voicetyping.app.feature.writer.HighlightConfig
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -128,6 +131,20 @@ fun ReaderScreen(
         )
     }
     val paragraphs = remember(state.content) { state.content.split('\n') }
+
+    // 阅读模式沿用写作页的高亮词库与对话高亮设置
+    val context = LocalContext.current
+    val appSettings = remember(context) { SettingsStore(context) }
+    val highlightGroups = remember(appSettings) {
+        ReaderHighlight.buildGroups(
+            config = HighlightConfig.parse(appSettings.highlightConfigJson),
+            dialogueEnabled = appSettings.dialogueHighlightEnabled,
+            dialogueColorHex = appSettings.dialogueHighlightColorHex,
+        )
+    }
+    val paragraphTints = remember(paragraphs, highlightGroups) {
+        ReaderHighlight.paragraphTints(paragraphs, highlightGroups)
+    }
 
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
@@ -302,10 +319,11 @@ fun ReaderScreen(
                                 }
                                 page.blocks.forEach { block ->
                                     Text(
-                                        text = ReaderPaginator.blockText(
+                                        text = ReaderHighlight.styledBlockText(
                                             paragraph = paragraphs.getOrElse(block.paragraphIndex) { "" },
                                             block = block,
                                             indentPrefix = if (state.settings.firstLineIndent) INDENT_PREFIX else "",
+                                            tints = paragraphTints[block.paragraphIndex].orEmpty(),
                                         ),
                                         style = bodyStyle,
                                     )

@@ -44,13 +44,13 @@ jobs:
         run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
       - name: Rename artifact
-        run: cp app/build/outputs/apk/release/app-release.apk "voicetyping-android.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "voicetyping-v${{ steps.version.outputs.name }}-android.apk"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: voicetyping-android
-          path: voicetyping-android.apk
+          name: voicetyping-v${{ steps.version.outputs.name }}-android
+          path: voicetyping-v${{ steps.version.outputs.name }}-android.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -60,5 +60,5 @@ jobs:
           body: |
             v${{ steps.version.outputs.name }}（versionCode ${{ steps.version.outputs.code }}）
             签名固定，可直接覆盖安装，无需卸载旧版本。
-          files: voicetyping-android.apk
+          files: voicetyping-v${{ steps.version.outputs.name }}-android.apk
           make_latest: true
