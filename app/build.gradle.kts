@@ -16,8 +16,8 @@ android {
         applicationId = "com.voicetyping.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 18
-        versionName = "0.4.8"
+        versionCode = 19
+        versionName = "0.4.9"
     }
 
     signingConfigs {

@@ -13,6 +13,11 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
@@ -106,7 +111,6 @@ import com.voicetyping.app.feature.richtext.autoOutputTransformation
 import com.voicetyping.app.feature.richtext.collectRichBody
 import com.voicetyping.app.feature.richtext.restoreRichBody
 import com.voicetyping.app.feature.namegen.NameGenSheet
-import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.snapshotFlow
@@ -584,8 +588,7 @@ fun WriterScreen(
                     text = text,
                     richBody = richBody,
                     onBodyChange = viewModel::onBodyChange,
-                    placeholder = "在这里开始写《${currentChapter.title}》…",
-                    chapterTitle = currentChapter.title,
+                                    chapterTitle = currentChapter.title,
                     fontSizeSp = fontSizeSp,
                     lineHeightScale = lineHeightScale,
                     layout = layout,
@@ -1026,7 +1029,6 @@ private fun ChapterEditor(
     text: String,
     richBody: RichBody,
     onBodyChange: (RichBody) -> Unit,
-    placeholder: String,
     chapterTitle: String,
     fontSizeSp: Float,
     lineHeightScale: Float,
@@ -1176,6 +1178,23 @@ private fun ChapterEditor(
                         onTextLayout = { getResult -> textLayoutResult = getResult() },
                         modifier = Modifier
                             .fillMaxSize()
+                            // 段首退格：光标贴在缩进后面时，一次退格直接并回上一段末尾，
+                            // 而不是先把渲染层那两个全角空格"删"掉（那会把光标丢在没缩进的位置）。
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                if (event.key != Key.Backspace) return@onPreviewKeyEvent false
+                                // 输入法组词中不插手，交给它自己处理。
+                                if (fieldState.composition != null) return@onPreviewKeyEvent false
+                                val selectionNow = fieldState.selection
+                                if (!selectionNow.collapsed) return@onPreviewKeyEvent false
+                                val caret = selectionNow.start
+                                val current = fieldState.text
+                                if (caret <= 0 || caret > current.length) return@onPreviewKeyEvent false
+                                if (current[caret - 1] != '\n') return@onPreviewKeyEvent false
+                                // 删掉前一个换行，两段合并，光标自然落到上一段的末尾。
+                                fieldState.edit { delete(caret - 1, caret) }
+                                true
+                            }
                             .padding(
                                 start = sidePadding,
                                 end = sidePadding,
@@ -1185,16 +1204,6 @@ private fun ChapterEditor(
                         textStyle = bodyStyle,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         scrollState = scrollState,
-                        decorator = TextFieldDecorator { innerTextField ->
-                            if (fieldState.text.isEmpty()) {
-                                Text(
-                                    text = placeholder,
-                                    style = bodyStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            innerTextField()
-                        },
                     )
                 }
 

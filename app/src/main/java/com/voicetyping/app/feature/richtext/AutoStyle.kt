@@ -41,6 +41,8 @@ private const val LEAD_SCALE = 1.24f
 fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
     return OutputTransformation {
         val originalLength = length
+        // 插入之前先记下原始光标：replace 之后 buffer 里的 selection 已经被撑开的长度带偏了。
+        val selectionSnapshot = selection
 
         // 1) 段首缩进。从后往前插，前面还没处理的段落索引就不会被撑开的长度带偏。
         val indentPoints = ArrayList<Int>()
@@ -63,6 +65,17 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
                 replace(starts[index], starts[index], INDENT)
             }
             indentPoints.addAll(starts)
+            // 光标原本就停在某个段首时，缩进是插在它前面的：不显式推一把，光标会留在
+            // 没缩进的位置上（回车产生的新空段就是这样），输入第一个字才跳过去。
+            // 这里把光标直接落到该段缩进之后，视觉和落点始终一致。
+            if (selectionSnapshot.collapsed) {
+                val caret = selectionSnapshot.start
+                val hit = starts.indexOf(caret)
+                if (hit >= 0) {
+                    // starts 升序，命中点之前的每一段都插了两个字，再加上自己这一段。
+                    placeCursorBeforeCharAt((caret + (hit + 1) * INDENT.length).coerceIn(0, length))
+                }
+            }
         }
 
         // 原索引 → 插入缩进后的索引：缩进字符总在原文位置之前，所以按"插入点 <= index"累计。

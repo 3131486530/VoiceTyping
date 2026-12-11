@@ -46,14 +46,12 @@ import androidx.compose.ui.window.PopupProperties
 import com.voicetyping.app.data.RichSpan
 import kotlin.math.roundToInt
 
-// 两行布局：第一行字形与剪贴板，第二行字号与颜色。按钮压到 28dp，整体比单行矮一半、窄一截。
-private const val POPUP_HEIGHT_DP = 68f
-private const val POPUP_ESTIMATED_WIDTH_DP = 204f
-private const val BUTTON_SIZE_DP = 28f
-private const val ICON_SIZE_DP = 15f
-private const val SWATCH_SIZE_DP = 18f
-// 选区两端的选中手柄会伸到行外，工具栏必须再往上让开这么高，否则会被水滴压住
-private const val HANDLE_CLEARANCE_DP = 34f
+// 两行布局：第一行字形与剪贴板，第二行字号与颜色。
+private const val POPUP_HEIGHT_DP = 88f
+private const val POPUP_ESTIMATED_WIDTH_DP = 236f
+private const val BUTTON_SIZE_DP = 32f
+private const val ICON_SIZE_DP = 18f
+private const val SWATCH_SIZE_DP = 20f
 
 private val formatColors = listOf(
     0xFFE53935.toInt(),
@@ -103,7 +101,6 @@ fun SelectionFormatPopup(
     val anchor = (selection.min).coerceIn(0, textLength - 1)
     val box = layout?.let { runCatching { it.getBoundingBox(anchor) }.getOrNull() }
     val popupHeightPx = with(density) { POPUP_HEIGHT_DP.dp.roundToPx() }
-    val handleClearancePx = with(density) { HANDLE_CLEARANCE_DP.dp.roundToPx() }
     val popupWidthPx = with(density) { POPUP_ESTIMATED_WIDTH_DP.dp.roundToPx() }
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.roundToPx() }
     // 拿不到排版结果时（例如正文刚被整篇替换）退化为屏幕中部的固定位置，功能不降级。
@@ -114,10 +111,11 @@ fun SelectionFormatPopup(
     } else {
         ((screenWidthPx - popupWidthPx) / 2).coerceAtLeast(0)
     }
+    // 工具栏整条压在选中内容的上方：底边贴着选区首行的上沿，正文和两端的选中手柄都挡不到。
     val y = if (box != null) {
-        val above = (box.top - popupHeightPx - handleClearancePx).roundToInt()
-        // 上方放不下就翻到选区下方，同样让开手柄高度
-        if (above > 0) above else (box.bottom + handleClearancePx).roundToInt()
+        val above = (box.top - popupHeightPx - 8).roundToInt()
+        // 上方空间不够才翻到选区下方
+        if (above > 0) above else (box.bottom + 8).roundToInt()
     } else {
         (screenHeightPx * 0.45f).roundToInt()
     }
@@ -129,18 +127,18 @@ fun SelectionFormatPopup(
         properties = PopupProperties(focusable = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     IconButton(
@@ -193,9 +191,9 @@ fun SelectionFormatPopup(
                             onStylesChanged()
                         },
                         modifier = Modifier.height(BUTTON_SIZE_DP.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("清除", style = MaterialTheme.typography.labelSmall)
+                        Text("清除", style = MaterialTheme.typography.labelMedium)
                     }
                     // 系统文本菜单已经关掉，复制粘贴在这里补上，选中态就能直接用
                     TextButton(
@@ -209,9 +207,9 @@ fun SelectionFormatPopup(
                             clipboard?.setPrimaryClip(ClipData.newPlainText("正文", copied))
                         },
                         modifier = Modifier.height(BUTTON_SIZE_DP.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("复制", style = MaterialTheme.typography.labelSmall)
+                        Text("复制", style = MaterialTheme.typography.labelMedium)
                     }
                     TextButton(
                         onClick = {
@@ -229,14 +227,14 @@ fun SelectionFormatPopup(
                             }
                         },
                         modifier = Modifier.height(BUTTON_SIZE_DP.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("粘贴", style = MaterialTheme.typography.labelSmall)
+                        Text("粘贴", style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     TextButton(
@@ -246,9 +244,9 @@ fun SelectionFormatPopup(
                             }
                         },
                         modifier = Modifier.height(BUTTON_SIZE_DP.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("A-", style = MaterialTheme.typography.labelSmall)
+                        Text("A-", style = MaterialTheme.typography.labelMedium)
                     }
                     TextButton(
                         onClick = {
@@ -257,9 +255,9 @@ fun SelectionFormatPopup(
                             }
                         },
                         modifier = Modifier.height(BUTTON_SIZE_DP.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("A+", style = MaterialTheme.typography.labelSmall)
+                        Text("A+", style = MaterialTheme.typography.labelMedium)
                     }
                     for (argb in formatColors) {
                         Box(
