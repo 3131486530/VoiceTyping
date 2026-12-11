@@ -96,7 +96,7 @@ object SyncScheduler {
         val app = context.applicationContext
         if (!CloudSyncConfigStore(app).autoSync) return
         val request = PeriodicWorkRequestBuilder<SyncWorker>(PERIOD_MINUTES, TimeUnit.MINUTES)
-            .setConstraints(constraints(app))
+            .setConstraints(constraints())
             .build()
         WorkManager.getInstance(app)
             .enqueueUniquePeriodicWork(WORK_PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
@@ -117,16 +117,15 @@ object SyncScheduler {
         if (!CloudSyncConfigStore(app).autoSync) return
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
-            .setConstraints(constraints(app))
+            .setConstraints(constraints())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(app).enqueueUniqueWork(name, policy, request)
     }
 
-    private fun constraints(context: Context): Constraints {
+    private fun constraints(): Constraints {
         return Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
-            .setRequiresBatteryNotLow(true)
             .build()
     }
 }

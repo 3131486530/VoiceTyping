@@ -35,7 +35,7 @@ class CloudSyncConfigStore(context: Context) {
             prefs.edit().putString(KEY_LAST_SUMMARY, value).apply()
         }
 
-    /** 后台自动同步开关，默认开启，实际执行仍受电量约束。 */
+    /** 后台自动同步开关，默认开启，仅在设备联网时执行。 */
     var autoSync: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SYNC, true)
         set(value) {
