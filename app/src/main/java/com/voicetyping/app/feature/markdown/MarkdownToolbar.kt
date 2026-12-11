@@ -32,15 +32,10 @@ private val mdToolEntries = listOf(
     MdToolEntry(MdAction.Bold, "B", bold = true),
     MdToolEntry(MdAction.Italic, "I", italic = true),
     MdToolEntry(MdAction.Strike, "S", strike = true),
-    MdToolEntry(MdAction.InlineCode, "代码"),
     MdToolEntry(MdAction.Heading1, "H1"),
     MdToolEntry(MdAction.Heading2, "H2"),
     MdToolEntry(MdAction.Heading3, "H3"),
-    MdToolEntry(MdAction.Quote, "引用"),
-    MdToolEntry(MdAction.BulletList, "列表"),
     MdToolEntry(MdAction.OrderedList, "有序"),
-    MdToolEntry(MdAction.Link, "链接"),
-    MdToolEntry(MdAction.CodeBlock, "代码块"),
     MdToolEntry(MdAction.Divider, "分隔"),
 )
 
@@ -50,7 +45,12 @@ private val mdToolEntries = listOf(
  * 三件事必须在同一个 edit 事务里完成，否则文本先提交、样式下一帧再补，点完按钮会先看到一帧纯文本，
  * 视觉上就是"样式慢半拍、屏幕刷新一下"。
  */
-fun applyMdAction(state: TextFieldState, action: MdAction, palette: MdPalette) {
+fun applyMdAction(
+    state: TextFieldState,
+    action: MdAction,
+    palette: MdPalette,
+    tintProvider: (String) -> List<MdTextTint> = { emptyList() },
+) {
     val current = state.text.toString()
     val result = MarkdownEditor.apply(current, state.selection, action)
     val newText = result.text
@@ -61,7 +61,7 @@ fun applyMdAction(state: TextFieldState, action: MdAction, palette: MdPalette) {
     state.edit {
         if (newText != current) replace(0, length, newText)
         selection = newSelection
-        applyMarkdownStyles(palette)
+        applyMarkdownStyles(palette, tintProvider(newText))
     }
 }
 
@@ -71,6 +71,7 @@ fun MarkdownToolbar(
     state: TextFieldState,
     palette: MdPalette,
     modifier: Modifier = Modifier,
+    tintProvider: (String) -> List<MdTextTint> = { emptyList() },
 ) {
     val scrollState = rememberScrollState()
     Row(
@@ -82,7 +83,7 @@ fun MarkdownToolbar(
     ) {
         mdToolEntries.forEach { entry ->
             Surface(
-                onClick = { applyMdAction(state, entry.action, palette) },
+                onClick = { applyMdAction(state, entry.action, palette, tintProvider) },
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {

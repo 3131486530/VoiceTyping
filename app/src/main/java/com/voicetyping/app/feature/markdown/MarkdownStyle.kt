@@ -20,6 +20,18 @@ data class MdPalette(
     val codeBackground: Color,
 )
 
+/**
+ * 正文外部的文字着色区间（对话高亮、自定义高亮）。
+ *
+ * 高亮以"文字颜色"呈现而非底色标注，因此直接作为字符级 span 叠在 Markdown 样式之后，
+ * 后添加的 span 优先级更高，能覆盖标题等等级色。
+ */
+data class MdTextTint(
+    val start: Int,
+    val end: Int,
+    val color: Color,
+)
+
 /** 一次解析得到的样式集合，可交给 TextFieldState（编辑态）或 AnnotatedString（展示态）。 */
 data class MdStyledText(
     val spans: List<AnnotatedString.Range<SpanStyle>> = emptyList(),
@@ -37,11 +49,23 @@ object MarkdownStyler {
     /** 超长章节不做逐字符解析，避免输入时掉帧。 */
     private const val MAX_STYLED_LENGTH = 60000
 
-    fun style(text: String, palette: MdPalette): MdStyledText {
+    fun style(
+        text: String,
+        palette: MdPalette,
+        tints: List<MdTextTint> = emptyList(),
+    ): MdStyledText {
         if (text.isEmpty() || text.length > MAX_STYLED_LENGTH) return MdStyledText()
         val builder = StyleBuilder(text, palette)
         builder.walk()
-        return MdStyledText(builder.spans, builder.paragraphs)
+        if (tints.isEmpty()) return MdStyledText(builder.spans, builder.paragraphs)
+        val spans = builder.spans.toMutableList()
+        for (tint in tints) {
+            val start = tint.start.coerceIn(0, text.length)
+            val end = tint.end.coerceIn(start, text.length)
+            if (end <= start) continue
+            spans += AnnotatedString.Range(SpanStyle(color = tint.color), start, end)
+        }
+        return MdStyledText(spans, builder.paragraphs)
     }
 
     /** 程序化改写正文后的兜底入口：一次事务内重建样式。 */
@@ -226,12 +250,13 @@ object MarkdownStyler {
         }
 
         /**
-         * 标题层次只用字重、颜色、字间距与淡背景表达，**不改字号、不设段落行高**。
+         * 标题层次只用字重、文字颜色（强调色）与字间距表达，**不改字号、不设段落行高、不铺底色**。
          *
          * 原因：输入框的 textStyle 已有固定 lineHeight（字号 × 行距倍数），
          * 一旦标题字号超过这个行高，字形会整体向下挤压，光标位置视觉上跑到下一行；
          * 段落行高则会在段末留出整行空白，回车后同样表现为多空一行。
-         * 背景色只影响字符范围底色，不参与行高计算，因此可以安全地用来区分层级。
+         * 标题用正文字体颜色 + 字重/字距表达层次：强调色、底色都是"标注色"，
+         * 会把标题内容染成编辑器色，这里一律不引入。
          */
         private fun headingStyle(level: Int): SpanStyle {
             val spacing = when {
@@ -244,20 +269,8 @@ object MarkdownStyler {
                 level == 2 -> FontWeight.Bold
                 else -> FontWeight.SemiBold
             }
-            val emphasis = when {
-                level <= 1 -> 1f
-                level == 2 -> 0.88f
-                else -> 0.76f
-            }
-            val tint = when {
-                level <= 1 -> 0.12f
-                level == 2 -> 0.08f
-                else -> 0.05f
-            }
             return SpanStyle(
                 fontWeight = weight,
-                color = palette.accent.copy(alpha = emphasis),
-                background = palette.accent.copy(alpha = tint),
                 letterSpacing = spacing,
             )
         }
@@ -356,12 +369,15 @@ fun String.toMarkdownAnnotatedString(palette: MdPalette): AnnotatedString {
  * 关键点：样式必须和文本改动落在同一个 edit 事务里。分两次事务提交会先渲染出一帧"纯文本"，
  * 下一帧才补上样式——视觉上就是闪一下、刷新一下，点完格式按钮也要等一个协程调度周期才见效。
  */
-fun TextFieldBuffer.applyMarkdownStyles(palette: MdPalette) {
+fun TextFieldBuffer.applyMarkdownStyles(
+    palette: MdPalette,
+    tints: List<MdTextTint> = emptyList(),
+) {
     val full = TextRange(0, length)
     getSpanStyles(full).forEach { removeStyle(it) }
     getParagraphStyles(full).forEach { removeStyle(it) }
     if (length == 0) return
-    val styled = MarkdownStyler.style(asCharSequence().toString(), palette)
+    val styled = MarkdownStyler.style(asCharSequence().toString(), palette, tints)
     for (span in styled.spans) addStyle(span.item, span.start, span.end)
     for (paragraph in styled.paragraphs) addStyle(paragraph.item, paragraph.start, paragraph.end)
 }

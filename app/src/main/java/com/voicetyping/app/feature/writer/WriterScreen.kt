@@ -24,7 +24,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Arrangement
@@ -98,10 +97,10 @@ import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import com.voicetyping.app.feature.markdown.MarkdownStyler
 import com.voicetyping.app.feature.markdown.applyMarkdownStyles
 import com.voicetyping.app.feature.markdown.MarkdownToolbar
 import com.voicetyping.app.feature.markdown.MdPalette
+import com.voicetyping.app.feature.markdown.MdTextTint
 import com.voicetyping.app.feature.namegen.NameGenSheet
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -215,11 +214,17 @@ fun WriterScreen(
             if (highlightConfig.enabled) addAll(highlightConfig.groups)
         }
     }
-    val highlightRanges = remember(editorText, highlightGroups) {
-        if (editorText.isEmpty() || highlightGroups.isEmpty()) {
-            emptyList<HighlightRange>()
-        } else {
-            HighlightMatcher.findRanges(editorText, highlightGroups)
+    // 高亮以文字颜色呈现：着色区间在样式写入的同一个事务里按当前正文重算，
+    // 不再单独画背景块，避免文字与底层色块错位。
+    val mdTintProvider: (String) -> List<MdTextTint> = remember(highlightGroups) {
+        { source ->
+            if (source.isEmpty() || highlightGroups.isEmpty()) {
+                emptyList()
+            } else {
+                HighlightMatcher.findRanges(source, highlightGroups).map { range ->
+                    MdTextTint(range.start, range.end, parseHighlightColor(range.colorHex))
+                }
+            }
         }
     }
     val matches = remember(editorText, findQuery, caseSensitive) {
@@ -329,12 +334,12 @@ fun WriterScreen(
         fieldState.edit {
             replace(0, length, output.text)
             selection = TextRange(output.cursorOffset.coerceIn(0, output.text.length))
-                applyMarkdownStyles(mdPalette)
+            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()))
         }
         localMessage = "已按规则整理段落"
     }
 
-    fun insertAtCursor(raw: String) {
+    fun insertAtCursor(raw: String, caretOffset: Int = raw.length) {
         if (currentChapter == null) {
             localMessage = "请先打开要输入的章节"
             return
@@ -343,18 +348,17 @@ fun WriterScreen(
             val start = selection.start.coerceIn(0, length)
             val end = selection.end.coerceIn(start, length)
             replace(start, end, raw)
-            selection = TextRange(start + raw.length)
-            applyMarkdownStyles(mdPalette)
+            selection = TextRange((start + caretOffset).coerceIn(start, start + raw.length))
+            applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()))
         }
     }
 
     fun insertSymbol(symbol: PunctuationSymbol) {
-        val raw = if (symbol.isPairStart && punctuationAutoComplete) {
-            symbol.symbol + symbol.closing.orEmpty()
-        } else {
-            symbol.symbol
-        }
-        insertAtCursor(raw)
+        val paired = symbol.isPairStart && punctuationAutoComplete
+        val raw = if (paired) symbol.symbol + symbol.closing.orEmpty() else symbol.symbol
+        // 成对符号补齐后光标留在两个符号中间，直接就能写内容。
+        val caretOffset = if (paired) symbol.symbol.length else raw.length
+        insertAtCursor(raw, caretOffset)
     }
 
     BackHandler {
@@ -536,7 +540,7 @@ fun WriterScreen(
                             fieldState.edit {
                                 replace(range.first, range.last + 1, replaceQuery)
                                 selection = TextRange(range.first + replaceQuery.length)
-                                applyMarkdownStyles(mdPalette)
+                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()))
                             }
                         }
                     },
@@ -546,7 +550,7 @@ fun WriterScreen(
                                 for (range in matches.asReversed()) {
                                     replace(range.first, range.last + 1, replaceQuery)
                                 }
-                                applyMarkdownStyles(mdPalette)
+                                applyMarkdownStyles(mdPalette, mdTintProvider(asCharSequence().toString()))
                             }
                             matchIndex = 0
                         }
@@ -589,7 +593,8 @@ fun WriterScreen(
                     lineHeightScale = lineHeightScale,
                     layout = layout,
                     mdPalette = mdPalette,
-                    highlightRanges = highlightRanges,
+                    tintProvider = mdTintProvider,
+                    pairSymbols = quickSymbols,
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
                     caretTarget = caretTarget,
@@ -614,6 +619,7 @@ fun WriterScreen(
                     state = fieldState,
                     palette = mdPalette,
                     modifier = Modifier.fillMaxWidth(),
+                    tintProvider = mdTintProvider,
                 )
             }
             if (layout.quickInputVisible) {
@@ -1024,64 +1030,6 @@ private fun ChapterRow(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-/**
- * 正文背后绘制自定义高亮色块。
- *
- * 复用与输入框一致的文本度量参数，逐行计算命中区间的横向范围，
- * 滚动偏移直接相减，随正文一起滚动。
- */
-@Composable
-private fun HighlightBackdrop(
-    text: String,
-    style: TextStyle,
-    ranges: List<HighlightRange>,
-    scrollOffset: Int,
-    textWidthPx: Int,
-    modifier: Modifier = Modifier,
-) {
-    val measurer = rememberTextMeasurer(cacheSize = 8)
-    val layout = remember(text, style, textWidthPx) {
-        measurer.measure(
-            text = AnnotatedString(text),
-            style = style,
-            constraints = Constraints(maxWidth = textWidthPx.coerceAtLeast(1)),
-        )
-    }
-    Canvas(modifier = modifier) {
-        val lastIndex = (text.length - 1).coerceAtLeast(0)
-        val shift = scrollOffset.toFloat()
-        val radius = CornerRadius(3.dp.toPx())
-        ranges.forEach { range ->
-            val color = parseHighlightColor(range.colorHex).copy(alpha = 0.34f)
-            if (range.end <= range.start) return@forEach
-            val firstLine = layout.getLineForOffset(range.start.coerceIn(0, lastIndex))
-            val lastLine = layout.getLineForOffset((range.end - 1).coerceIn(0, lastIndex))
-            var line = firstLine
-            while (line <= lastLine) {
-                val lineStart = layout.getLineStart(line)
-                val lineEnd = layout.getLineEnd(line)
-                val segStart = maxOf(range.start, lineStart)
-                val segEnd = minOf(range.end, lineEnd)
-                if (segEnd > segStart) {
-                    val left = layout.getHorizontalPosition(segStart, usePrimaryDirection = true)
-                    val right = layout.getHorizontalPosition(segEnd, usePrimaryDirection = false)
-                    val top = layout.getLineTop(line) - shift
-                    val bottom = layout.getLineBottom(line) - shift
-                    if (bottom > 0f && top < size.height && right > left) {
-                        drawRoundRect(
-                            color = color,
-                            topLeft = Offset(left, top),
-                            size = Size(right - left, bottom - top),
-                            cornerRadius = radius,
-                        )
-                    }
-                }
-                line++
-            }
-        }
-    }
-}
-
 @Composable
 private fun ChapterEditor(
     fieldState: TextFieldState,
@@ -1093,7 +1041,8 @@ private fun ChapterEditor(
     lineHeightScale: Float,
     layout: LayoutOptions,
     mdPalette: MdPalette,
-    highlightRanges: List<HighlightRange> = emptyList(),
+    tintProvider: (String) -> List<MdTextTint> = { emptyList() },
+    pairSymbols: List<PunctuationSymbol> = emptyList(),
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
     caretTarget: Int? = null,
@@ -1111,9 +1060,15 @@ private fun ChapterEditor(
             fieldState.edit {
                 replace(0, length, text)
                 selection = TextRange(text.length)
-                applyMarkdownStyles(mdPalette)
+                applyMarkdownStyles(mdPalette, tintProvider(text))
             }
             styleSyncedText.set(text)
+        }
+    }
+    // 高亮配置（对话高亮、自定义词库与颜色）变化时，正文没动但着色要跟着变。
+    LaunchedEffect(tintProvider, mdPalette) {
+        if (fieldState.text.isNotEmpty()) {
+            fieldState.edit { applyMarkdownStyles(mdPalette, tintProvider(asCharSequence().toString())) }
         }
     }
     // 兜底：常规输入走 InputTransformation 已同步样式，这里只处理自动替换这类内部改写，
@@ -1121,7 +1076,7 @@ private fun ChapterEditor(
     LaunchedEffect(fieldState, mdPalette) {
         snapshotFlow { fieldState.text.toString() }.collect { value ->
             if (value != styleSyncedText.get()) {
-                MarkdownStyler.applyTo(fieldState, mdPalette)
+                fieldState.edit { applyMarkdownStyles(mdPalette, tintProvider(value)) }
                 styleSyncedText.set(value)
             }
         }
@@ -1200,35 +1155,18 @@ private fun ChapterEditor(
             }
 
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                if (highlightRanges.isNotEmpty() && text.isNotEmpty()) {
-                    val density = LocalDensity.current
-                    val highlightWidthPx = with(density) {
-                        (contentMaxWidth - sidePadding * 2).roundToPx()
-                    }.coerceAtLeast(1)
-                    HighlightBackdrop(
-                        text = text,
-                        style = bodyStyle,
-                        ranges = highlightRanges,
-                        scrollOffset = scrollState.value,
-                        textWidthPx = highlightWidthPx,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(
-                                start = sidePadding,
-                                end = sidePadding,
-                                top = contentTopPadding,
-                                bottom = bottomPadding,
-                            ),
-                    )
-                }
                 BasicTextField(
                     state = fieldState,
                     // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
                     // 也不会出现"先一帧纯文本再补样式"的闪烁。
-                    inputTransformation = remember(mdPalette, styleSyncedText) {
+                    inputTransformation = remember(mdPalette, tintProvider, pairSymbols, styleSyncedText) {
                         InputTransformation {
-                            applyMarkdownStyles(mdPalette)
-                            styleSyncedText.set(asCharSequence().toString())
+                            // 回车先按"跳出符号对 / 有序列表接序"处理，再按最终正文重算样式，
+                            // 三件事都在同一个事务里，不会先闪一帧纯文本。
+                            applySmartLineBreak(styleSyncedText.get(), pairSymbols)
+                            val currentText = asCharSequence().toString()
+                            applyMarkdownStyles(mdPalette, tintProvider(currentText))
+                            styleSyncedText.set(currentText)
                         }
                     },
                     modifier = Modifier
