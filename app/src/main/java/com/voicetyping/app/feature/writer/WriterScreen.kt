@@ -1086,16 +1086,20 @@ private fun ChapterEditor(
     val lineBreakSymbols = remember(pairSymbols) { pairSymbols + markdownPairSymbols }
 
     LaunchedEffect(text, mdPalette) {
-        if (fieldState.text.toString() != text) {
-            lastReported = text
-            // 外部改写正文时，文本和样式一起提交，避免先看到一帧无样式的纯文本。
-            fieldState.edit {
-                replace(0, length, text)
-                selection = TextRange(text.length)
-                applyMarkdownStyles(mdPalette, tintProvider(text), leadStyle, indentUnit)
-            }
-            styleSyncedText.set(text)
+        val current = fieldState.text.toString()
+        if (current == text) return@LaunchedEffect
+        // 只有"外部改写"才整体替换正文：切章、导入、段落整理等。编辑器自己上报的文本会被
+        // onTextChange 写回 text，若这里再替换一次，快速输入时会覆盖刚敲入的字并把光标丢到
+        // 文末，表现成回车或输入后突然跳到下面某一行（文末）并带出缩进。
+        if (isLocalEditContinuation(current, text)) return@LaunchedEffect
+        lastReported = text
+        fieldState.edit {
+            replace(0, length, text)
+            // 不强制把光标移到文末，越界时按新长度收敛
+            selection = TextRange(selection.start.coerceIn(0, text.length), selection.end.coerceIn(0, text.length))
+            applyMarkdownStyles(mdPalette, tintProvider(text), leadStyle, indentUnit)
         }
+        styleSyncedText.set(text)
     }
     // 高亮配置（对话高亮、自定义词库与颜色）变化时，正文没动但着色要跟着变。
     LaunchedEffect(tintProvider, mdPalette, leadStyle, indentUnit) {
@@ -1357,4 +1361,26 @@ private fun saveLabel(state: SaveState): String = when (state) {
     SaveState.EDITING -> "编辑中"
     SaveState.SAVING -> "保存中"
     SaveState.FAILED -> "保存失败"
+}
+
+/**
+ * 判断编辑框内容相对上报文本是否只是"同一次编辑的延续"。
+ *
+ * onTextChange 上报后 text 会晚一帧回流，此时 buffer 里可能又多敲了一两个字。
+ * 若把这种小幅差异当成外部改写而整篇替换，就会吞掉新输入并把光标顶到文末，
+ * 表现成回车或输入后突然跳到下面某一行。差异只落在中间一小段时按本地延续处理；
+ * 切章、导入这类整篇替换的差异很大，不会被误判。
+ */
+private fun isLocalEditContinuation(current: String, reported: String): Boolean {
+    val delta = current.length - reported.length
+    if (delta < -8 || delta > 8) return false
+    var head = 0
+    while (head < reported.length && head < current.length && reported[head] == current[head]) head++
+    var tail = 0
+    while (tail < reported.length - head &&
+        reported[reported.length - 1 - tail] == current[current.length - 1 - tail]
+    ) {
+        tail++
+    }
+    return reported.length - head - tail <= 8 && current.length - head - tail <= 8
 }

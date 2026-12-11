@@ -280,6 +280,10 @@ object MarkdownStyler {
         private fun applyFirstLineIndent(lineStart: Int, lineEnd: Int, alreadyIndented: Boolean) {
             val unit = firstLineIndent ?: return
             if (alreadyIndented || unit.value <= 0f) return
+            // 空行与纯空白行不套缩进样式：空段落带 TextIndent 会让空行自身也变成"有格式的行"，
+            // 回车后视觉上像多跳了一行，再输入又落进带缩进的段落。
+            if (lineEnd <= lineStart) return
+            if (text.subSequence(lineStart, lineEnd).isBlank()) return
             paragraph(lineStart, lineEnd, ParagraphStyle(textIndent = TextIndent(firstLine = unit)))
         }
 

@@ -94,7 +94,7 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
                 // 切章前把旧章节的最终内容落盘
                 savePending()
             }
-            val content = runCatching { store.readContent(bookId, chapterId) }.getOrDefault("")
+            val content = normalizeBody(runCatching { store.readContent(bookId, chapterId) }.getOrDefault(""))
             lastSavedText = content
             _text.value = content
             _currentChapterId.value = chapterId
@@ -278,6 +278,24 @@ class WriterViewModel(app: Application, private val bookId: String) : AndroidVie
     }
 
     fun currentWordCount(): Int = countWords(_text.value)
+
+    /**
+     * 正文归一：把 Windows 换行统一成 \n，并剥掉行首的全角空格。
+     *
+     * 旧版本曾用两个全角空格表达首行缩进，这些字符留在正文里就变成"可以被退格删掉、
+     * 删掉后再也回不来"的假缩进；换行里残留的 \r 还会让编辑器 buffer 与外部文本长期
+     * 不相等，触发整篇替换把光标顶到文末，表现成回车或输入后跳到下面某一行。
+     */
+    private fun normalizeBody(raw: String): String {
+        if (raw.isEmpty()) return raw
+        val unified = raw.replace("\r\n", "\n").replace('\r', '\n')
+        if (!unified.contains('\u3000')) return unified
+        return unified.split('\n').joinToString("\n") { line ->
+            var i = 0
+            while (i < line.length && line[i] == '\u3000') i++
+            if (i == 0) line else line.substring(i)
+        }
+    }
 
     /**
      * 扫描全书章节，返回命中敏感词的章节结果。

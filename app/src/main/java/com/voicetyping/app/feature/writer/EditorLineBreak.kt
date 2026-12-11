@@ -28,11 +28,17 @@ internal val markdownPairSymbols: List<PunctuationSymbol> = listOf(
  */
 internal fun TextFieldBuffer.applySmartLineBreak(before: String, symbols: List<PunctuationSymbol>, pairJump: Boolean = true): Boolean {
     val after = asCharSequence().toString()
-    if (after.length != before.length + 1) return false
+    val delta = after.length - before.length
+    // 软键盘回车有的输入法提交 "\n"，有的提交 "\r\n"，两者都要接住；
+    // 之前只认长度差 1，遇到回车换行双字符就漏过，正文里留下两个换行，视觉上跳两行。
+    if (delta !in 1..2) return false
     var head = 0; while(head < before.length && before[head] == after[head]) head++
     var tail = 0; while(tail < before.length - head && before[before.length - 1 - tail] == after[after.length - 1 - tail]) { tail++ }
     val insertedStart = head; val insertedEnd = after.length - tail
-    if (insertedEnd - insertedStart != 1 || after[insertedStart] != '\n') return false
+    val inserted = after.substring(insertedStart, insertedEnd)
+    if (inserted != "\n" && inserted != "\r\n" && inserted != "\r") return false
+    // 双字符换行归一成单个换行，保证一次回车只前进一行
+    if (inserted.length > 1) replace(insertedStart, insertedEnd, "\n")
     val breakAt = insertedStart
     val jump = if (pairJump) pairJumpTarget(before, breakAt, symbols) else null
     if (jump != null) { replace(breakAt, breakAt + 1, ""); selection = TextRange(jump.coerceAtMost(length)); return true }
