@@ -5,7 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -38,8 +41,12 @@ import androidx.compose.ui.window.PopupProperties
 import com.voicetyping.app.data.RichSpan
 import kotlin.math.roundToInt
 
-private const val POPUP_HEIGHT_DP = 56f
-private const val POPUP_ESTIMATED_WIDTH_DP = 340f
+// 两行布局：第一行字形按钮，第二行字号与颜色。整体比单行矮一半、窄一截。
+private const val POPUP_HEIGHT_DP = 88f
+private const val POPUP_ESTIMATED_WIDTH_DP = 236f
+private const val BUTTON_SIZE_DP = 32f
+private const val ICON_SIZE_DP = 18f
+private const val SWATCH_SIZE_DP = 20f
 
 private val formatColors = listOf(
     0xFFE53935.toInt(),
@@ -54,6 +61,7 @@ private val formatColors = listOf(
  *
  * 选区一旦收起就自动隐藏（state.selection 变化驱动），弹窗本身不抢焦点，
  * 否则键盘收起、选区丢失，用户点按钮时选中范围已经没了。
+ * 系统自带的文本菜单由 NoSystemTextMenu 关掉，这里独占选区上方那一条位置。
  */
 @Composable
 fun SelectionFormatPopup(
@@ -108,99 +116,111 @@ fun SelectionFormatPopup(
         properties = PopupProperties(focusable = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            Column(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                IconButton(
-                    onClick = {
-                        apply { it.copy(bold = !it.bold) }
-                    },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
-                    Icon(
-                        Icons.Filled.FormatBold,
-                        contentDescription = "加粗",
-                        tint = if (current.bold) activeTint else idleTint,
-                    )
+                    IconButton(
+                        onClick = { apply { it.copy(bold = !it.bold) } },
+                        modifier = Modifier.size(BUTTON_SIZE_DP.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.FormatBold,
+                            contentDescription = "加粗",
+                            modifier = Modifier.size(ICON_SIZE_DP.dp),
+                            tint = if (current.bold) activeTint else idleTint,
+                        )
+                    }
+                    IconButton(
+                        onClick = { apply { it.copy(italic = !it.italic) } },
+                        modifier = Modifier.size(BUTTON_SIZE_DP.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.FormatItalic,
+                            contentDescription = "斜体",
+                            modifier = Modifier.size(ICON_SIZE_DP.dp),
+                            tint = if (current.italic) activeTint else idleTint,
+                        )
+                    }
+                    IconButton(
+                        onClick = { apply { it.copy(underline = !it.underline) } },
+                        modifier = Modifier.size(BUTTON_SIZE_DP.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.FormatUnderlined,
+                            contentDescription = "下划线",
+                            modifier = Modifier.size(ICON_SIZE_DP.dp),
+                            tint = if (current.underline) activeTint else idleTint,
+                        )
+                    }
+                    IconButton(
+                        onClick = { apply { it.copy(strike = !it.strike) } },
+                        modifier = Modifier.size(BUTTON_SIZE_DP.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.FormatStrikethrough,
+                            contentDescription = "删除线",
+                            modifier = Modifier.size(ICON_SIZE_DP.dp),
+                            tint = if (current.strike) activeTint else idleTint,
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            state.clearSelectionStyles()
+                            onStylesChanged()
+                        },
+                        modifier = Modifier.height(BUTTON_SIZE_DP.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text("清除", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-                IconButton(
-                    onClick = {
-                        apply { it.copy(italic = !it.italic) }
-                    },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
-                    Icon(
-                        Icons.Filled.FormatItalic,
-                        contentDescription = "斜体",
-                        tint = if (current.italic) activeTint else idleTint,
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        apply { it.copy(underline = !it.underline) }
-                    },
-                ) {
-                    Icon(
-                        Icons.Filled.FormatUnderlined,
-                        contentDescription = "下划线",
-                        tint = if (current.underline) activeTint else idleTint,
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        apply { it.copy(strike = !it.strike) }
-                    },
-                ) {
-                    Icon(
-                        Icons.Filled.FormatStrikethrough,
-                        contentDescription = "删除线",
-                        tint = if (current.strike) activeTint else idleTint,
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        apply {
-                            it.copy(sizeScale = (it.sizeScale - 0.12f).coerceIn(0.75f, 2.5f))
-                        }
-                    },
-                ) {
-                    Text("A-", style = MaterialTheme.typography.labelLarge)
-                }
-                TextButton(
-                    onClick = {
-                        apply {
-                            it.copy(sizeScale = (it.sizeScale + 0.12f).coerceIn(0.75f, 2.5f))
-                        }
-                    },
-                ) {
-                    Text("A+", style = MaterialTheme.typography.labelLarge)
-                }
-                for (argb in formatColors) {
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 2.dp)
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(Color(argb))
-                            .clickable {
-                                apply { it.copy(colorArgb = argb) }
-                            },
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        state.clearSelectionStyles()
-                        onStylesChanged()
-                    },
-                ) {
-                    Text("清除", style = MaterialTheme.typography.labelLarge)
+                    TextButton(
+                        onClick = {
+                            apply {
+                                it.copy(sizeScale = (it.sizeScale - 0.12f).coerceIn(0.75f, 2.5f))
+                            }
+                        },
+                        modifier = Modifier.height(BUTTON_SIZE_DP.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text("A-", style = MaterialTheme.typography.labelMedium)
+                    }
+                    TextButton(
+                        onClick = {
+                            apply {
+                                it.copy(sizeScale = (it.sizeScale + 0.12f).coerceIn(0.75f, 2.5f))
+                            }
+                        },
+                        modifier = Modifier.height(BUTTON_SIZE_DP.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text("A+", style = MaterialTheme.typography.labelMedium)
+                    }
+                    for (argb in formatColors) {
+                        Box(
+                            modifier = Modifier
+                                .size(SWATCH_SIZE_DP.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .clickable { apply { it.copy(colorArgb = argb) } },
+                        )
+                    }
                 }
             }
         }

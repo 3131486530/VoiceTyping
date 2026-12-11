@@ -25,7 +25,7 @@ data class ParagraphFormatOptions(
 data class ParagraphFormatOutput(val text: String, val cursorOffset: Int)
 
 /**
- * 段落整理：按句末标点断句、统一首行缩进与段落间空行。
+ * 段落整理：按句末标点断句、统一段首缩进与段落间空行。
  *
  * 规则与旧项目 `paragraph_formatter.dart` 一致：行首空白不进入正文、
  * 连续断行标点与紧随的收尾符号留在同一行、整理后光标停在原处。

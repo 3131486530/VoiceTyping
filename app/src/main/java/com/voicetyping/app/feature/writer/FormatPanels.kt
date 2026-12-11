@@ -303,7 +303,7 @@ fun LayoutFormatSheet(
                 onValueChange = onLineHeightChange,
             )
             SwitchRow(
-                label = "首行缩进",
+                label = "段首缩进",
                 checked = layout.firstLineIndentEnabled,
                 onCheckedChange = { value ->
                     update { it.copy(firstLineIndentEnabled = value) }
@@ -509,7 +509,7 @@ fun ParagraphFormatSheet(
                 modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
             )
             Text(
-                "首行缩进由正文排版里的开关控制，整理不会再往正文写入空格",
+                "段首缩进由正文排版里的开关控制，整理不会再往正文写入空格",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 6.dp),

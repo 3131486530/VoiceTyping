@@ -98,6 +98,7 @@ import com.voicetyping.app.data.countWords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import com.voicetyping.app.data.RichBody
+import com.voicetyping.app.feature.richtext.NoSystemTextMenu
 import com.voicetyping.app.feature.richtext.AutoStyleConfig
 import com.voicetyping.app.feature.richtext.SelectionFormatPopup
 import com.voicetyping.app.feature.richtext.TextTint
@@ -1046,7 +1047,7 @@ private fun ChapterEditor(
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var showFormatBar by remember { mutableStateOf(false) }
 
-    // 自动排版放在渲染层：首行缩进、句首放大、高亮都只在显示时生成，
+    // 自动排版放在渲染层：段首缩进、句首放大、高亮都只在显示时生成，
     // 既不进 TextFieldState（退格删不掉缩进），也不落盘（换设备重算即可）。
     val autoStyle = remember(fontSizeSp, layout.firstLineIndentEnabled, layout.sentenceLeadEnabled, tints) {
         AutoStyleConfig(
@@ -1158,42 +1159,44 @@ private fun ChapterEditor(
             }
 
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                BasicTextField(
-                    state = fieldState,
-                    // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
-                    // 也不会出现"先一帧纯文本再补样式"的闪烁。
-                    inputTransformation = remember(lineBreakSymbols, layout.pairJumpEnabled) {
-                        InputTransformation {
-                            // 回车先按"跳出符号对 / 有序列表接序"处理；样式由渲染层生成，
-                            // 这里不再重建 span，输入事务保持轻量。
-                            applySmartLineBreak(previousText.get(), lineBreakSymbols, layout.pairJumpEnabled)
-                            previousText.set(asCharSequence().toString())
-                        }
-                    },
-                    outputTransformation = outputTransformation,
-                    onTextLayout = { getResult -> textLayoutResult = getResult() },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(
-                            start = sidePadding,
-                            end = sidePadding,
-                            top = contentTopPadding,
-                            bottom = bottomPadding,
-                        ),
-                    textStyle = bodyStyle,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    scrollState = scrollState,
-                    decorator = TextFieldDecorator { innerTextField ->
-                        if (fieldState.text.isEmpty()) {
-                            Text(
-                                text = placeholder,
-                                style = bodyStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        innerTextField()
-                    },
-                )
+                NoSystemTextMenu {
+                    BasicTextField(
+                        state = fieldState,
+                        // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
+                        // 也不会出现"先一帧纯文本再补样式"的闪烁。
+                        inputTransformation = remember(lineBreakSymbols, layout.pairJumpEnabled) {
+                            InputTransformation {
+                                // 回车先按"跳出符号对 / 有序列表接序"处理；样式由渲染层生成，
+                                // 这里不再重建 span，输入事务保持轻量。
+                                applySmartLineBreak(previousText.get(), lineBreakSymbols, layout.pairJumpEnabled)
+                                previousText.set(asCharSequence().toString())
+                            }
+                        },
+                        outputTransformation = outputTransformation,
+                        onTextLayout = { getResult -> textLayoutResult = getResult() },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = sidePadding,
+                                end = sidePadding,
+                                top = contentTopPadding,
+                                bottom = bottomPadding,
+                            ),
+                        textStyle = bodyStyle,
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        scrollState = scrollState,
+                        decorator = TextFieldDecorator { innerTextField ->
+                            if (fieldState.text.isEmpty()) {
+                                Text(
+                                    text = placeholder,
+                                    style = bodyStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            innerTextField()
+                        },
+                    )
+                }
 
                 SelectionFormatPopup(
                     state = fieldState,
