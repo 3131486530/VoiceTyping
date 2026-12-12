@@ -280,19 +280,28 @@ object HighlightMatcher {
      * 只要词库里存在跨行词条（含换行符）或含换行的正则，分段就不可靠，
      * 此时退回整篇匹配，保证结果与原来完全一致。
      */
-    fun findTints(text: String, groups: List<HighlightGroup>): List<TextTint> {
+    fun findTints(
+        text: String,
+        groups: List<HighlightGroup>,
+        window: IntRange = IntRange(0, Int.MAX_VALUE),
+    ): List<TextTint> {
         if (text.isEmpty() || groups.isEmpty()) return emptyList()
         val crossesParagraph = groups.any { group ->
             group.items.any { it.keyword.contains('\n') }
         }
+        // 窗口两端对齐到段落边界：半段被切开会让着色在段落中间断掉
+        val winEnd = window.last.coerceIn(0, text.length)
         if (crossesParagraph) {
-            return findRanges(text, groups).map { range ->
-                TextTint(range.start, range.end, parseHighlightColor(range.colorHex))
-            }
+            return findRanges(text, groups)
+                .filter { it.end > window.first.coerceIn(0, text.length) && it.start < winEnd }
+                .map { range ->
+                    TextTint(range.start, range.end, parseHighlightColor(range.colorHex))
+                }
         }
         val out = ArrayList<TextTint>()
-        var lineStart = 0
-        while (lineStart <= text.length) {
+        var lineStart = window.first.coerceIn(0, text.length)
+        while (lineStart > 0 && text[lineStart - 1] != '\n') lineStart--
+        while (lineStart < winEnd) {
             if (out.size >= MAX_RANGES) break
             var lineEnd = text.indexOf('\n', lineStart)
             if (lineEnd < 0) lineEnd = text.length

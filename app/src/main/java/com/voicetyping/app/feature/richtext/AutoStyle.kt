@@ -121,6 +121,14 @@ data class AutoStyleConfig(
     val fontSizeSp: Float = 16f,
     val leadEnabled: Boolean = true,
     val tints: List<TextTint> = emptyList(),
+    /**
+     * 需要生成样式的字符窗口（视口附近）。
+     *
+     * 输出变换在每次文本布局时都会整体跑一遍，若不限窗口，
+     * 十万字章节每帧都要逐字扫全章，字数越多单帧越重。
+     * 窗口外的区段不施加样式，滚到那里时布局会带着新窗口重跑一次。
+     */
+    val window: IntRange = IntRange(0, Int.MAX_VALUE),
 )
 
 /**
@@ -149,12 +157,17 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
         // 渲染层插字符那套会让光标落在插入点之前，回车后的新段光标始终追不上缩进，
         // 退格还会把虚拟缩进"删"掉，所以整块撤掉了。
 
-        // 1) 句首首字加粗放大，直接在正文上扫描。
-        //    关闭该样式时整块跳过：这段扫描是 O(全章字数)，每帧白跑一次是纯浪费。
+        val winFirst = config.window.first.coerceIn(0, length)
+        val winLast = config.window.last.coerceIn(winFirst, length)
+
+        // 1) 句首首字放大，只扫窗口覆盖的段落。
+        //    关闭该样式时整块跳过：这段扫描本来是 O(全章字数)，每帧白跑一次纯浪费。
         if (config.leadEnabled) {
             val leadSize = (config.fontSizeSp * LEAD_SCALE).sp
-            var paragraphStart = 0
-            while (paragraphStart < length) {
+            var paragraphStart = winFirst
+            // 回退到窗口首字符所在段落的段首，否则窗口开头那一段会丢掉首个句首
+            while (paragraphStart > 0 && charAt(paragraphStart - 1) != '\n') paragraphStart--
+            while (paragraphStart < length && paragraphStart <= winLast) {
                 var paragraphEnd = paragraphStart
                 while (paragraphEnd < length && charAt(paragraphEnd) != '\n') paragraphEnd++
                 if (paragraphEnd > paragraphStart) {

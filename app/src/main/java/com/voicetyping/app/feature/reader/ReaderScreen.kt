@@ -61,7 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -333,37 +334,42 @@ fun ReaderScreen(
                             // 每段在页面内的位置，长按命中时据此定位段落序号。
                             // 按页号分开存：翻页后不会拿上一页的旧坐标去命中
                             val pageRects = remember(pageIndex) { mutableMapOf<Int, Rect>() }
+                            // 手指位置与段落矩形统一换算到 root 坐标系。
+                            // 两端基准一旦不同（padding、标题、段间距任一处有差），
+                            // 命中就会整体串到下一段
+                            val pageCoords = remember(pageIndex) { mutableStateOf<LayoutCoordinates?>(null) }
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    // 手势在 padding 之前：事件坐标与段落的 boundsInParent
-                                    // 都相对页面原点，纵向比较才不会差出一个上边距。
+                                    // 事件坐标换算到 root 后再与段落 boundsInRoot 比较：
+                                    // 手势节点在 padding 之外，段落矩形在 padding 之内，
+                                    // 两者基准不一致时命中会整体串到下一段（长按第 N 行弹出第 N+1 行）。
                                     // 轻触与长按必须放在同一个识别器里。
                                     // 拆成两个 pointerInput 节点会抢同一串指针事件：
                                     // 轻触手势在 Main 阶段消费按下后，长按检测会在 Final 阶段
                                     // 看到"已被消费"而自我取消，面板因此永远不弹。
+                                    .onGloballyPositioned { pageCoords.value = it }
                                     .pointerInput(pageIndex) {
                                         detectTapGestures(
                                             onLongPress = { offset ->
                                                 val entries = pageRects.entries
-                                                val y = offset.y
-                                                val top = entries.minOfOrNull { it.value.top }
-                                                val bottom = entries.maxOfOrNull { it.value.bottom }
-                                                val margin = 12.dp.toPx()
-                                                // 只有按在正文区（含段间空隙）才认作段落长按，
-                                                // 标题与页面留白保持静默
-                                                if (top != null && bottom != null &&
-                                                    y >= top - margin && y <= bottom + margin
-                                                ) {
+                                                // 手指位置换算到 root，与段落 boundsInRoot 同一基准
+                                                val y = pageCoords.value?.localToRoot(offset)?.y ?: offset.y
+                                                val firstTop = entries.minOfOrNull { it.value.top }
+                                                // 正文之上的标题区与留白不响应，
+                                                // 否则首段以上空白会被就近判成首段
+                                                val bodyTop = firstTop?.minus(4.dp.toPx())
+                                                if (entries.isNotEmpty() && bodyTop != null && y >= bodyTop) {
                                                     val hit = entries
-                                                        .firstOrNull {
-                                                            y >= it.value.top && y < it.value.bottom
-                                                        }
+                                                        .firstOrNull { y >= it.value.top && y < it.value.bottom }
                                                         ?.key
-                                                        ?: entries.minByOrNull {
-                                                            val delta = y - it.value.center.y
-                                                            if (delta < 0) -delta else delta
-                                                        }?.key
+                                                        ?: entries
+                                                            .filter {
+                                                                y >= it.value.top &&
+                                                                    y <= it.value.bottom + 16.dp.toPx()
+                                                            }
+                                                            .minByOrNull { it.value.top }
+                                                            ?.key
                                                     if (hit != null) {
                                                         longPressParagraph = hit
                                                     }
@@ -422,8 +428,21 @@ fun ReaderScreen(
                                             .fillMaxWidth()
                                             .onGloballyPositioned { coordinates ->
                                                 if (coordinates.isAttached) {
+                                                    val r = coordinates.boundsInRoot()
+                                                    // 整段高于一页时会被拆成多块，同一段取并集；
+                                                    // 只留最后一块会让该段上半部分点不中
+                                                    val old = pageRects[block.paragraphIndex]
                                                     pageRects[block.paragraphIndex] =
-                                                        coordinates.boundsInParent()
+                                                        if (old == null) {
+                                                            r
+                                                        } else {
+                                                            Rect(
+                                                                left = minOf(old.left, r.left),
+                                                                top = minOf(old.top, r.top),
+                                                                right = maxOf(old.right, r.right),
+                                                                bottom = maxOf(old.bottom, r.bottom),
+                                                            )
+                                                        }
                                                 }
                                             },
                                     )

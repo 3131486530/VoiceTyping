@@ -95,7 +95,9 @@ import com.voicetyping.app.data.ChapterMeta
 import com.voicetyping.app.data.SensitiveWordStore
 import com.voicetyping.app.data.SettingsStore
 import com.voicetyping.app.data.countWords
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import com.voicetyping.app.data.RichBody
 import com.voicetyping.app.feature.richtext.NoSystemTextMenu
@@ -234,11 +236,13 @@ fun WriterScreen(
     }
     // 高亮以文字颜色呈现：区间按当前正文重算后交给渲染层，不写进 TextFieldState，
     // 因此删改文字不会残留错位的着色区间。
-    // 着色走独立管线：组词期不重算、防抖、后台线程、段落级增量，代价不再压在主线程单帧里
+    // 着色只算视口附近的一段：单帧成本不再随章节字数线性增长，
+    // 配合段落级缓存，输入一次只重算光标所在段落
+    var tintWindow by remember { mutableStateOf(IntRange(0, EDITOR_TINT_WINDOW_MARGIN * 2)) }
     val editorTints: List<TextTint> = rememberEditorTints(
         text = editorText,
         groups = highlightGroups,
-        composing = fieldState.composition != null,
+        window = tintWindow,
     )
     val matches = remember(editorText, findQuery, caseSensitive) {
         if (findQuery.isEmpty()) emptyList() else findMatches(editorText, findQuery, caseSensitive)
@@ -265,7 +269,8 @@ fun WriterScreen(
 
     val currentChapter = chapters.firstOrNull { it.id == currentChapterId }
 
-    val wordCountNow = countWords(editorText)
+    // 字数只跟正文有关：缓存住，别让滚动、面板开合这类重组也把整章重数一遍
+    val wordCountNow = remember(editorText) { countWords(editorText) }
     val bookWordCount = chapters.sumOf { it.wordCount } -
         (currentChapter?.wordCount ?: 0) + wordCountNow
     val wordsPerMinute = run {
@@ -292,7 +297,10 @@ fun WriterScreen(
             return@LaunchedEffect
         }
         delay(350L)
-        chapterSensitiveHits = countSensitiveWords(editorText, sensitiveWords)
+        // 十万字 × N 个词条的扫描不能放在主线程，否则停顿结束那一帧会明显掉帧
+        chapterSensitiveHits = withContext(Dispatchers.Default) {
+            countSensitiveWords(editorText, sensitiveWords)
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -602,6 +610,8 @@ fun WriterScreen(
                     lineHeightScale = lineHeightScale,
                     layout = layout,
                     tints = editorTints,
+                    tintWindow = tintWindow,
+                    onTintWindowChange = { next -> tintWindow = next },
                     pairSymbols = quickSymbols,
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
@@ -1043,6 +1053,8 @@ private fun ChapterEditor(
     lineHeightScale: Float,
     layout: LayoutOptions,
     tints: List<TextTint> = emptyList(),
+    tintWindow: IntRange = IntRange(0, EDITOR_TINT_WINDOW_MARGIN * 2),
+    onTintWindowChange: (IntRange) -> Unit = {},
     pairSymbols: List<PunctuationSymbol> = emptyList(),
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
@@ -1060,11 +1072,45 @@ private fun ChapterEditor(
 
     // 自动排版放在渲染层：段首缩进、句首放大、高亮都只在显示时生成，
     // 既不进 TextFieldState（退格删不掉缩进），也不落盘（换设备重算即可）。
-    val autoStyle = remember(fontSizeSp, layout.firstLineIndentEnabled, layout.sentenceLeadEnabled, tints) {
+    // 视口字符窗口：样式只生成"看得到的部分 + 上下各一段余量"。
+    // 输出变换每次布局都会整体重跑，窗口把它的成本从 O(全章字数) 压成 O(视口)。
+    LaunchedEffect(textLayoutResult, scrollState.value) {
+        val result = textLayoutResult ?: return@LaunchedEffect
+        val maxHeight = result.layoutInput.constraints.maxHeight
+        val viewportHeight = if (maxHeight <= 0 || maxHeight == Constraints.Infinity) {
+            result.size.height.toFloat()
+        } else {
+            maxHeight.toFloat()
+        }
+        val top = scrollState.value.toFloat()
+        val startOffset = result.getOffsetForPosition(Offset(0f, top))
+        val endOffset = result.getOffsetForPosition(Offset(0f, top + viewportHeight))
+        val from = (startOffset - EDITOR_TINT_WINDOW_MARGIN).coerceAtLeast(0)
+        val to = (endOffset + EDITOR_TINT_WINDOW_MARGIN).coerceAtLeast(from)
+        val current = tintWindow
+        // 只在窗口真的挪出去一段后更新：否则每次布局都会改输出变换，互相触发无休止
+        if (from < current.first - EDITOR_TINT_WINDOW_SHIFT ||
+            from > current.first + EDITOR_TINT_WINDOW_SHIFT ||
+            to < current.last - EDITOR_TINT_WINDOW_SHIFT ||
+            to > current.last + EDITOR_TINT_WINDOW_SHIFT
+        ) {
+            onTintWindowChange(from..to)
+        }
+    }
+
+    val autoStyle = remember(
+        fontSizeSp,
+        layout.firstLineIndentEnabled,
+        layout.sentenceLeadEnabled,
+        tints,
+        tintWindow.first,
+        tintWindow.last,
+    ) {
         AutoStyleConfig(
             fontSizeSp = fontSizeSp,
             leadEnabled = layout.sentenceLeadEnabled,
             tints = tints,
+            window = tintWindow,
         )
     }
     val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }
