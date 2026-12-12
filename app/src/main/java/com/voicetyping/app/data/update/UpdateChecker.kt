@@ -23,7 +23,7 @@ private const val USER_AGENT = "VoiceTyping-Android"
 private val API_HOSTS = listOf("https://api.github.com", "https://api.kkgithub.com")
 
 private val HEX_64 = Regex("^[a-fA-F0-9]{64}$")
-private val BODY_SHA256 = Regex("(?i)sha-?256\s*[:：]\s*([a-fA-F0-9]{64})")
+private val BODY_SHA256 = Regex("""(?i)sha-?256\s*[:：]\s*([a-fA-F0-9]{64})""")
 
 @Serializable
 private data class ReleaseAssetDto(
