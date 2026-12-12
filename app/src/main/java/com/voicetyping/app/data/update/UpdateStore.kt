@@ -27,6 +27,13 @@ class UpdateStore(context: Context) {
             prefs.edit().putString(KEY_IGNORED_VERSION, value).apply()
         }
 
+    /** 上次下载成功的加速线路前缀，空字符串表示直连；下次优先复用它，省掉测速时间。 */
+    var preferredMirror: String
+        get() = prefs.getString(KEY_PREFERRED_MIRROR, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_PREFERRED_MIRROR, value).apply()
+        }
+
     /** 是否值得在进入书架时再查一次：开关打开且距上次检查超过间隔。 */
     fun shouldCheckSilently(now: Long, intervalMs: Long): Boolean =
         autoCheck && now - lastCheckAt >= intervalMs
@@ -39,5 +46,6 @@ class UpdateStore(context: Context) {
         const val KEY_AUTO_CHECK = "auto_check"
         const val KEY_LAST_CHECK_AT = "last_check_at"
         const val KEY_IGNORED_VERSION = "ignored_version"
+        const val KEY_PREFERRED_MIRROR = "preferred_mirror"
     }
 }

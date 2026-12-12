@@ -55,7 +55,7 @@ import java.util.Locale
 private const val REPO_URL = "https://github.com/3131486530/VoiceTyping"
 private const val RELEASES_URL = "$REPO_URL/releases"
 
-/** 关于页：版本信息、更新检查、开源地址；更新包只在浏览器中下载，应用内不主动拉取 APK。 */
+/** 关于页：版本信息、更新检查、开源地址；新版本可在应用内多线路下载并直接安装。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
@@ -145,6 +145,8 @@ fun AboutScreen(
                             info = result.latest,
                             downloading = state.downloading,
                             progress = state.progress,
+                            source = state.downloadSource,
+                            speed = state.downloadSpeed,
                             onDownload = { viewModel.downloadAndInstall() },
                             onIgnore = viewModel::ignoreLatest,
                         )
@@ -220,6 +222,8 @@ private fun UpdateAvailableBlock(
     info: UpdateInfo,
     downloading: Boolean,
     progress: Float,
+    source: String,
+    speed: Long,
     onDownload: () -> Unit,
     onIgnore: () -> Unit,
 ) {
@@ -270,6 +274,33 @@ private fun UpdateAvailableBlock(
                 Text("忽略此版本")
             }
         }
+        if (downloading) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = buildString {
+                    append("线路：")
+                    append(source.ifBlank { "直连" })
+                    if (speed > 0L) {
+                        append(" · ")
+                        append(formatSpeed(speed))
+                    }
+                    if (info.sha256.isNotBlank()) append(" · 校验已开启")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 把字节每秒格式化成 KB/s 或 MB/s，方便直观判断线路是否真的快。 */
+private fun formatSpeed(bytesPerSecond: Long): String {
+    if (bytesPerSecond <= 0L) return "测速中"
+    val kilobytes = bytesPerSecond / 1024.0
+    return if (kilobytes >= 1024.0) {
+        String.format(Locale.US, "%.1f MB/s", kilobytes / 1024.0)
+    } else {
+        String.format(Locale.US, "%.0f KB/s", kilobytes)
     }
 }
 

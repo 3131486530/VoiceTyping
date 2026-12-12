@@ -9,6 +9,8 @@ data class UpdateInfo(
     val pageUrl: String,
     val downloadUrl: String,
     val publishedAt: String,
+    /** 发布方给出的 SHA-256，非空时下载完成后会校验，走加速线路也能确认包没被改。 */
+    val sha256: String = "",
 )
 
 /** 更新检查结果：当前版本、远端最新版本与是否存在更新。 */

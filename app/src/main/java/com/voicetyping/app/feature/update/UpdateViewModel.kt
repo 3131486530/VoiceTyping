@@ -27,6 +27,10 @@ data class UpdateUiState(
     val downloading: Boolean = false,
     /** 0f..1f 为下载进度，-1f 表示服务端未给出总长度。 */
     val progress: Float = 0f,
+    /** 当前使用的下载线路名，空字符串表示直连。 */
+    val downloadSource: String = "",
+    /** 当前下载速度，单位字节每秒，0 表示还没测出来。 */
+    val downloadSpeed: Long = 0L,
 ) {
     /** 远端版本比本地新且用户没有忽略过它，才值得展示更新卡片。 */
     val pendingUpdate: Boolean
@@ -99,7 +103,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         val latest = _state.value.result?.latest ?: return
         if (_state.value.downloading) return
 
-        val cached = downloader.cachedApk(latest.version)
+        val cached = downloader.cachedApk(latest.version, latest.sha256)
         if (cached != null && installer.canInstall()) {
             launchInstaller(cached)
             return
@@ -121,21 +125,52 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        _state.update { it.copy(downloading = true, progress = 0f, message = null) }
+        _state.update {
+            it.copy(
+                downloading = true,
+                progress = 0f,
+                downloadSpeed = 0L,
+                downloadSource = "",
+                message = null,
+            )
+        }
         viewModelScope.launch {
             try {
-                val apk = downloader.download(latest.downloadUrl, latest.version) { progress, _, _ ->
-                    _state.update { it.copy(progress = progress) }
+                val apk = downloader.download(
+                    url = latest.downloadUrl,
+                    version = latest.version,
+                    expectedSha256 = latest.sha256,
+                    preferredMirror = store.preferredMirror,
+                ) { progress, _, _, speed ->
+                    _state.update { it.copy(progress = progress, downloadSpeed = speed) }
                 }
-                _state.update { it.copy(downloading = false, progress = 1f) }
+                store.preferredMirror = downloader.lastUsedMirror
+                _state.update {
+                    it.copy(
+                        downloading = false,
+                        progress = 1f,
+                        downloadSpeed = 0L,
+                        downloadSource = downloader.lastUsedMirror,
+                    )
+                }
                 launchInstaller(apk)
             } catch (error: UpdateException) {
                 _state.update {
-                    it.copy(downloading = false, progress = 0f, message = error.message ?: "下载失败，请稍后重试")
+                    it.copy(
+                        downloading = false,
+                        progress = 0f,
+                        downloadSpeed = 0L,
+                        message = error.message ?: "下载失败，请稍后重试",
+                    )
                 }
             } catch (error: Exception) {
                 _state.update {
-                    it.copy(downloading = false, progress = 0f, message = "下载失败，请稍后重试")
+                    it.copy(
+                        downloading = false,
+                        progress = 0f,
+                        downloadSpeed = 0L,
+                        message = "下载失败，请稍后重试",
+                    )
                 }
             }
         }

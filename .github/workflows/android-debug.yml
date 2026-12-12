@@ -46,6 +46,14 @@ jobs:
       - name: Rename artifact
         run: cp app/build/outputs/apk/release/app-release.apk "voicetyping-v${{ steps.version.outputs.name }}-android.apk"
 
+      - name: Compute checksum
+        id: digest
+        run: |
+          SHA=$(sha256sum "voicetyping-v${{ steps.version.outputs.name }}-android.apk" | cut -d' ' -f1)
+          SIZE=$(stat -c%s "voicetyping-v${{ steps.version.outputs.name }}-android.apk")
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -60,5 +68,7 @@ jobs:
           body: |
             v${{ steps.version.outputs.name }}（versionCode ${{ steps.version.outputs.code }}）
             签名固定，可直接覆盖安装，无需卸载旧版本。
+            SHA256: ${{ steps.digest.outputs.sha }}
+            大小: ${{ steps.digest.outputs.size }} 字节
           files: voicetyping-v${{ steps.version.outputs.name }}-android.apk
           make_latest: true
