@@ -910,6 +910,7 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
                 model.substring(from, to),
                 caret - from,
                 caret - from,
+                from,
             )
         }
 
