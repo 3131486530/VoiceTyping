@@ -353,23 +353,29 @@ fun ReaderScreen(
                                         detectTapGestures(
                                             onLongPress = { offset ->
                                                 val entries = pageRects.entries
-                                                // 手指位置换算到 root，与段落 boundsInRoot 同一基准
-                                                val y = pageCoords.value?.localToRoot(offset)?.y ?: offset.y
-                                                val firstTop = entries.minOfOrNull { it.value.top }
-                                                // 正文之上的标题区与留白不响应，
-                                                // 否则首段以上空白会被就近判成首段
-                                                val bodyTop = firstTop?.minus(4.dp.toPx())
-                                                if (entries.isNotEmpty() && bodyTop != null && y >= bodyTop) {
-                                                    val hit = entries
-                                                        .firstOrNull { y >= it.value.top && y < it.value.bottom }
-                                                        ?.key
-                                                        ?: entries
-                                                            .filter {
-                                                                y >= it.value.top &&
-                                                                    y <= it.value.bottom + 16.dp.toPx()
-                                                            }
-                                                            .minByOrNull { it.value.top }
-                                                            ?.key
+                                                if (entries.isNotEmpty()) {
+                                                    // 手指位置换算到 root，与段落 boundsInRoot 比较。
+                                                    // 换算不可用（首帧未布局）或坐标系另有偏移时，
+                                                    // 再退回局部坐标试一次：两条基准都能命中时不会串段。
+                                                    val rootY = pageCoords.value?.localToRoot(offset)?.y
+                                                    val candidateYs = listOfNotNull(rootY, offset.y)
+                                                    // 正文之上的标题区与页面留白不响应
+                                                    val bodyTop = entries.minOf { it.value.top } - 4.dp.toPx()
+                                                    val gapSlack = 16.dp.toPx()
+                                                    val hit = candidateYs
+                                                        .filter { it >= bodyTop }
+                                                        .firstNotNullOfOrNull { y ->
+                                                            entries
+                                                                .firstOrNull { y >= it.value.top && y < it.value.bottom }
+                                                                ?.key
+                                                                ?: entries
+                                                                    .filter {
+                                                                        y >= it.value.top &&
+                                                                            y <= it.value.bottom + gapSlack
+                                                                    }
+                                                                    .minByOrNull { it.value.top }
+                                                                    ?.key
+                                                        }
                                                     if (hit != null) {
                                                         longPressParagraph = hit
                                                     }
