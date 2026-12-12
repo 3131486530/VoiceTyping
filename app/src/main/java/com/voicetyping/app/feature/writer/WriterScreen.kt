@@ -239,7 +239,7 @@ fun WriterScreen(
     var caretTarget by remember { mutableStateOf(initialCaret) }
 
     // 章节正文可能十万字级：只在文本真正变化时做一次 toString，避免每次重组都整篇拷贝
-    val editorText = editorHandle.text
+    val editorText = editorHandle.composeText
     val highlightGroups = remember(highlightConfig, dialogueHighlight, dialogueColorHex) {
         buildList<HighlightGroup> {
             // 命中区间"先出现的分组优先"（重叠部分直接丢弃），自定义词库更具体，
@@ -277,7 +277,7 @@ fun WriterScreen(
     val currentChapter = chapters.firstOrNull { it.id == currentChapterId }
 
     // 字数只跟正文有关：缓存住，别让滚动、面板开合这类重组也把整章重数一遍
-    val wordCountNow = editorHandle.wordCount
+    val wordCountNow = editorHandle.composeWordCount
     val bookWordCount = chapters.sumOf { it.wordCount } -
         (currentChapter?.wordCount ?: 0) + wordCountNow
     val wordsPerMinute = run {
@@ -415,7 +415,7 @@ fun WriterScreen(
                             text = buildString {
                                 append(saveLabel(saveState))
                                 append(" · ")
-                                append(countWords(text))
+                                append(wordCountNow)
                                 append(" 字")
                                 if (sensitiveEnabled && chapterSensitiveHits > 0) {
                                     append(" · 敏感词 ")
@@ -1117,12 +1117,14 @@ private fun ChapterEditor(
         reportJob?.cancel()
         reportJob = null
         lastReported = handle.text
+        handle.commitSnapshot()
         onBodyChange(handle.collectRichBody(fontSizeSp))
     }
     val reportLater: () -> Unit = {
         reportJob?.cancel()
         reportJob = scope.launch {
             delay(REPORT_IDLE_MS)
+            handle.commitSnapshot()
             onBodyChange(handle.collectRichBody(fontSizeSp))
         }
     }
@@ -1135,7 +1137,7 @@ private fun ChapterEditor(
             handle.ensureParagraphIndent()
             changed = true
         }
-        if (changed) reportNow()
+        if (changed) reportNow() else handle.commitSnapshot()
     }
 
     // 原生编辑框要等挂上之后才能写正文，所以这三个回灌都盯着 attached
@@ -1170,8 +1172,8 @@ private fun ChapterEditor(
     // 这里在输入法组词结束、且光标所在段缺缩进时就地补一次，只动当前段不碰全篇。
     LaunchedEffect(handle.attached, layout.firstLineIndentEnabled) {
         if (!handle.attached) return@LaunchedEffect
-        snapshotFlow { handle.text.length to handle.composing }
-            .collect { (_, composing) ->
+        snapshotFlow { handle.composing }
+            .collect { composing ->
                 if (composing || !layout.firstLineIndentEnabled) return@collect
                 if (!handle.paragraphIndentMissing()) return@collect
                 handle.ensureParagraphIndent()

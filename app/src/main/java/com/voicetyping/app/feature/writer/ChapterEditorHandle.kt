@@ -47,8 +47,18 @@ class ChapterEditorHandle {
     var attached by mutableStateOf(false)
         private set
 
-    /** 正文快照，供 Compose 侧读取（字数、敏感词扫描都读它）。 */
-    var text by mutableStateOf("")
+    /**
+     * 正文快照：普通字段，不做 Compose 快照。
+     *
+     * 连续输入时每个字都会刷新它，若它是 Compose state，读它的写作页每键整体重组一次，
+     * 长章节下就是"每打一个字顿一下"。所以 Compose 侧请读 [composeText]，
+     * 由 [commitSnapshot] 在停手后统一提交一次；落盘、整理等非 UI 逻辑读本字段，永远最新。
+     */
+    var text: String = ""
+        private set
+
+    /** 供 Compose 读取的正文快照：只在输入停顿（约 150ms）后随 [commitSnapshot] 更新。 */
+    var composeText by mutableStateOf("")
         private set
 
     var selectionStart by mutableStateOf(0)
@@ -72,8 +82,12 @@ class ChapterEditorHandle {
 
     internal var previousText: String = ""
 
-    /** 全章非空白字数：由 TextWatcher 拿到的局部差异加减维护，不再每键重数整章。 */
-    var wordCount by mutableIntStateOf(0)
+    /** 全章非空白字数：由 TextWatcher 拿到的局部差异加减维护，不再每键重数整章。同样不做 Compose 快照。 */
+    var wordCount: Int = 0
+        private set
+
+    /** 供 Compose 读取的字数快照，随 [commitSnapshot] 更新。 */
+    var composeWordCount by mutableIntStateOf(0)
         private set
 
     // ---- 自动排版层参数：段首放大与高亮词库，只在设置/词库变化时整体重建一次 ----
@@ -122,11 +136,22 @@ class ChapterEditorHandle {
     internal fun syncFromEditor() {
         val view = editor ?: return
         val body = view.text?.toString().orEmpty()
-        if (body != text) text = body
+        // 普通字段，赋值不再触发 Compose 重组；比较省掉也没意义，直接覆盖
+        text = body
         val start = view.selectionStart
         val end = view.selectionEnd
         if (start >= 0 && start != selectionStart) selectionStart = start
         if (end >= 0 && end != selectionEnd) selectionEnd = end
+    }
+
+    /**
+     * 把输入期维护的正文/字数快照提交给 Compose。
+     *
+     * 只在输入停顿、切章、外部改写等时机调用，避免每键都触发写作页重组。
+     */
+    internal fun commitSnapshot() {
+        if (composeText != text) composeText = text
+        if (composeWordCount != wordCount) composeWordCount = wordCount
     }
 
     internal fun syncSelection() {

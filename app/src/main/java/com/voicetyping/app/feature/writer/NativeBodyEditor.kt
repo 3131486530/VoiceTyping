@@ -93,7 +93,6 @@ internal fun NativeBodyEditor(
                     autoReplace = { currentAutoReplace },
                     rules = { currentRules },
                     refreshStyle = { view, changeStart ->
-                        handle.syncFromEditor()
                         // 着色只是视觉层：它抛异常绝不能带走输入事务，否则整屏直接闪退
                         safelyStyle(view) {
                             handle.refreshAutoStyleAround(view.selectionStart.takeIf { it >= 0 } ?: changeStart)
