@@ -225,6 +225,17 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_QUICK_INPUT_VISIBLE, value).apply()
         }
 
+    /**
+     * 输入进行中是否先不铺高亮与首字放大，收手后再补。
+     *
+     * 打开时打字路径是纯文本重排，关掉则每键都带着整章 span 重排；默认打开。
+     */
+    var smoothTypingEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SMOOTH_TYPING, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SMOOTH_TYPING, value).apply()
+        }
+
     // ---- 码字统计 ----
 
     /** 统计是否包含粘贴字数；关闭时只统计键盘输入 */
@@ -277,6 +288,7 @@ class SettingsStore(context: Context) {
         private const val KEY_SENTENCE_LEAD = "layout_sentence_lead_bold"
         private const val KEY_PAIR_JUMP = "editor_pair_symbol_jump"
         private const val KEY_QUICK_INPUT_VISIBLE = "quick_input_visible"
+        private const val KEY_SMOOTH_TYPING = "layout_smooth_typing"
         private const val KEY_HIGHLIGHT_CONFIG = "custom_highlight_config"
         private const val KEY_DIALOGUE_HIGHLIGHT = "dialogue_highlight_enabled"
         private const val KEY_DIALOGUE_COLOR = "dialogue_highlight_color"

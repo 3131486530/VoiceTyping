@@ -136,6 +136,22 @@ private const val MAX_TINT_LENGTH = 200_000
 /** 停止输入多久之后才把正文与样式上报给 ViewModel。 */
 private const val REPORT_IDLE_MS = 150L
 
+/**
+ * 停止输入多久算"收手"。
+ *
+ * 收手后立刻补回高亮与首字放大：0.12 秒低于人眼把样式消失当成"掉了"的阈值，
+ * 但足够把连续打字的每一键都挡在纯文本重排上。
+ */
+private const val TYPING_IDLE_MS = 120L
+
+/**
+ * 正文超过这个字数才启用"打字时延后样式"。
+ *
+ * 短章节每键带着整章 span 重排也不掉帧，保持实时样式不动；只有长到重排成本
+ * 撑不住的时候才退化成纯文本，避免把短章节的即时着色体验一起改掉。
+ */
+private const val DEFER_STYLE_MIN_CHARS = 1_800
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WriterScreen(
@@ -629,6 +645,7 @@ fun WriterScreen(
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
                     caretTarget = caretTarget,
+                    smoothTypingEnabled = layout.smoothTypingEnabled,
                     onCaretConsumed = { caretTarget = null },
                 )
             }
@@ -1071,6 +1088,7 @@ private fun ChapterEditor(
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
     caretTarget: Int? = null,
+    smoothTypingEnabled: Boolean = true,
     onCaretConsumed: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
@@ -1086,18 +1104,26 @@ private fun ChapterEditor(
     // 既不进 TextFieldState（退格删不掉缩进），也不落盘（换设备重算即可）。
     // 这里不再维护视口字符窗口：窗口要求布局结果先就绪，粘贴大段文本时算不出正确范围，
     // 首屏会整块没色；窗口与重新布局还会互相触发。整章算清后单帧成本由段落缓存兜住。
+    // 连续打字期间先不铺装饰 span，停手后立刻补齐。开关关掉时恒为 false，
+    // 也就是以前的行为：每键都带着整章样式重排。
+    var typing by remember { mutableStateOf(false) }
+    val deferStyle = smoothTypingEnabled && typing
     val autoStyle = remember(
         fontSizeSp,
         layout.firstLineIndentEnabled,
         layout.sentenceLeadEnabled,
         tints,
         leadOffsets,
+        deferStyle,
+        lineHeightScale,
     ) {
         AutoStyleConfig(
             fontSizeSp = fontSizeSp,
             leadEnabled = layout.sentenceLeadEnabled,
             tints = tints,
             leadOffsets = leadOffsets,
+            typing = deferStyle,
+            lineHeightSp = fontSizeSp * lineHeightScale,
         )
     }
     val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }
@@ -1180,7 +1206,17 @@ private fun ChapterEditor(
             }
             previous = latest
             previousText.set(latest)
-            if (latest != lastReported) {
+            val changed = latest != lastReported
+            // 收手判定：连续输入时新值到来会取消这次等待，typing 一直为 true；
+            // 停手后这里跑完，样式在同一帧内补回。短文不启用，保持每键实时着色。
+            if (smoothTypingEnabled) {
+                typing = latest.length >= DEFER_STYLE_MIN_CHARS
+                if (typing) {
+                    delay(TYPING_IDLE_MS)
+                    typing = false
+                }
+            }
+            if (changed) {
                 lastReported = latest
                 // 连续输入时不必每键都往上层报一次：collectRichBody 会把整章正文连同上百个
                 // 样式区间重新打包成 RichBody，再驱动整个写作页重组，这是长章节掉帧的主要
