@@ -129,6 +129,10 @@ internal fun NativeBodyEditor(
                 )
                 view.invalidate()
             }
+            // 词库/正文到位顺序不确定，没铺满就先整篇着色一次
+            if (!editable.isEmpty() && handle.needsAutoStyleSeed()) {
+                handle.refreshAutoStyleAll()
+            }
             if (editable.isEmpty()) {
                 // 空章节一进来就补段首缩进，保证起笔不是顶格
                 if (firstLineIndentEnabled && handle.text.isEmpty()) {

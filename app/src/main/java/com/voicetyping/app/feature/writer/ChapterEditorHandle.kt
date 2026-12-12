@@ -82,6 +82,16 @@ class ChapterEditorHandle {
     private var autoGroups: List<HighlightGroup> = emptyList()
     private var autoCrossParagraph = false
 
+    // 段级增量的前提是整章已经着色过一次。任何整篇替换都会把已铺好的 span 冲掉，
+    // 这里用 seeded 记账，未铺满时先补一次全篇重建，避免退化成“只有光标那一段有高亮”。
+    private var autoStyleSeeded = false
+    private var autoStyleSeedLength = 0
+
+    private companion object {
+        // 单次编辑跨度超过这个量级就当整篇被换过，重新铺满全章高亮
+        const val AUTO_SEED_RESYNC_DELTA = 4_000
+    }
+
     internal fun attach(view: EditText) {
         editor = view
         attached = true
@@ -141,6 +151,7 @@ class ChapterEditorHandle {
         val editable = view.text ?: return
         suppressReport = true
         editable.replace(0, editable.length, raw)
+        autoStyleSeeded = false
         clearUserSpans(editable)
         view.setSelection(caret.coerceIn(0, editable.length))
         previousText = raw
@@ -196,6 +207,7 @@ class ChapterEditorHandle {
         val safe = body.sanitize()
         suppressReport = true
         editable.replace(0, editable.length, safe.text)
+        autoStyleSeeded = false
         clearUserSpans(editable)
         val length = editable.length
         for (span in safe.spans) {
@@ -334,7 +346,11 @@ class ChapterEditorHandle {
         val changed = autoLeadEnabled != leadEnabled ||
             autoLeadScale != leadScale ||
             autoGroups != groups
-        if (!changed) return false
+        if (!changed) {
+            // 参数没变，但整章可能还没着色过（词库比正文晚到、整篇替换后失种），补一次
+            if (!autoStyleSeeded) refreshAutoStyleAll()
+            return false
+        }
         autoLeadEnabled = leadEnabled
         autoLeadScale = leadScale
         autoGroups = groups
@@ -347,11 +363,14 @@ class ChapterEditorHandle {
     }
 
     /** 整章重建自动层：初次挂载、切章、改设置、换词库时用。 */
+    internal fun needsAutoStyleSeed(): Boolean = !autoStyleSeeded
+
     internal fun refreshAutoStyleAll() {
         val view = editor ?: return
         val editable = view.text ?: return
         if (editable.isEmpty()) return
         val length = editable.length
+        autoStyleSeeded = false
         clearAutoSpans(editable, 0, length)
         var start = 0
         while (start <= length) {
@@ -360,6 +379,8 @@ class ChapterEditorHandle {
             if (end >= length) break
             start = end + 1
         }
+        autoStyleSeeded = true
+        autoStyleSeedLength = length
     }
 
     /**
@@ -378,6 +399,17 @@ class ChapterEditorHandle {
             return
         }
         val length = editable.length
+        if (!autoStyleSeeded) {
+            // 整章还没着色过：先整篇铺一次，之后每键只重建改动段
+            refreshAutoStyleAll()
+            return
+        }
+        if (autoStyleSeedLength > 0 && kotlin.math.abs(length - autoStyleSeedLength) > AUTO_SEED_RESYNC_DELTA) {
+            // 一次跳变几千字，说明整篇被换过却没走重建路径，重新铺满
+            refreshAutoStyleAll()
+            return
+        }
+        autoStyleSeedLength = length
         val at = anchor.coerceIn(0, length)
         val head = if (at == 0) 0 else paragraphStart(editable, at - 1)
         // 往前多带一段：插入或删除换行会让上一段的末行跟着变
@@ -481,6 +513,7 @@ class ChapterEditorHandle {
         val caret = selectionStart
         suppressReport = true
         editable.replace(0, editable.length, target)
+        autoStyleSeeded = false
         view.setSelection(caret.coerceIn(0, editable.length))
         previousText = target
         text = target
