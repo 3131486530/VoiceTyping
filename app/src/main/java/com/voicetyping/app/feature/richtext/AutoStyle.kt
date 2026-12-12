@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 /** 段首缩进用的两个全角空格：真实字符，落盘、导出、阅读器都按字符算。 */
@@ -121,14 +120,6 @@ data class AutoStyleConfig(
     val fontSizeSp: Float = 16f,
     val leadEnabled: Boolean = true,
     val tints: List<TextTint> = emptyList(),
-    /**
-     * 需要生成样式的字符窗口（视口附近）。
-     *
-     * 输出变换在每次文本布局时都会整体跑一遍，若不限窗口，
-     * 十万字章节每帧都要逐字扫全章，字数越多单帧越重。
-     * 窗口外的区段不施加样式，滚到那里时布局会带着新窗口重跑一次。
-     */
-    val window: IntRange = IntRange(0, Int.MAX_VALUE),
 )
 
 /**
@@ -140,6 +131,9 @@ data class AutoStyleConfig(
 private fun isLeadText(c: Char): Boolean = c.isLetterOrDigit()
 
 private const val LEAD_SCALE = 1.24f
+
+/** 一条待写的显示样式；按起点排好序再写，避免区间表反复重排。 */
+private class PendingSpan(val start: Int, val end: Int, val style: SpanStyle)
 
 /**
  * 把自动排版放到渲染层：段首缩进、句首首字放大、高亮全部在这里生成，不写进 TextFieldState。
@@ -156,35 +150,49 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
         // 段首缩进不在这里做：它改由正文样式的 ParagraphStyle(textIndent) 承担。
         // 渲染层插字符那套会让光标落在插入点之前，回车后的新段光标始终追不上缩进，
         // 退格还会把虚拟缩进"删"掉，所以整块撤掉了。
+        if (length > 0) {
+            val spans = ArrayList<PendingSpan>(config.tints.size + 64)
 
-        val winFirst = config.window.first.coerceIn(0, length)
-        val winLast = config.window.last.coerceIn(winFirst, length)
-
-        // 1) 句首首字放大，只扫窗口覆盖的段落。
-        //    关闭该样式时整块跳过：这段扫描本来是 O(全章字数)，每帧白跑一次纯浪费。
-        if (config.leadEnabled) {
-            val leadSize = (config.fontSizeSp * LEAD_SCALE).sp
-            var paragraphStart = winFirst
-            // 回退到窗口首字符所在段落的段首，否则窗口开头那一段会丢掉首个句首
-            while (paragraphStart > 0 && charAt(paragraphStart - 1) != '\n') paragraphStart--
-            while (paragraphStart < length && paragraphStart <= winLast) {
-                var paragraphEnd = paragraphStart
-                while (paragraphEnd < length && charAt(paragraphEnd) != '\n') paragraphEnd++
-                if (paragraphEnd > paragraphStart) {
-                    applySentenceLead(paragraphStart, paragraphEnd, leadSize)
+            // 1) 句首首字放大：逐段取缓存好的句首相对位置，平移到全文偏移。
+            //    关闭该样式时整块跳过：这段扫描本来是 O(全章字数)，每帧白跑一次纯浪费。
+            if (config.leadEnabled) {
+                val leadStyle = SpanStyle(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (config.fontSizeSp * LEAD_SCALE).sp,
+                )
+                var paragraphStart = 0
+                while (paragraphStart < length) {
+                    var paragraphEnd = paragraphStart
+                    while (paragraphEnd < length && charAt(paragraphEnd) != '\n') paragraphEnd++
+                    if (paragraphEnd > paragraphStart) {
+                        val paragraph = subSequence(paragraphStart, paragraphEnd).toString()
+                        for (head in SentenceHeadCache.headsOf(paragraph)) {
+                            val at = paragraphStart + head
+                            spans.add(PendingSpan(at, at + 1, leadStyle))
+                        }
+                    }
+                    paragraphStart = paragraphEnd + 1
                 }
-                paragraphStart = paragraphEnd + 1
             }
-        }
 
-        // 2) 高亮区间原样落到显示层，不做偏移映射。
-        for (tint in config.tints) {
-            val tintStart = tint.start.coerceIn(0, length)
-            val tintEnd = tint.end.coerceIn(0, length)
-            if (tintStart < tintEnd) {
+            // 2) 高亮区间原样落到显示层，不做偏移映射。
+            for (tint in config.tints) {
+                val tintStart = tint.start.coerceIn(0, length)
+                val tintEnd = tint.end.coerceIn(0, length)
+                if (tintStart < tintEnd) {
+                    spans.add(PendingSpan(tintStart, tintEnd, SpanStyle(color = tint.color)))
+                }
+            }
+
+            // 3) 统一按起点升序写入。
+            //    区间表每次 addStyle 都要按位置重排，乱序插入时后写入的区间会把前面插好的
+            //    区间切开甚至吞掉——表现就是"开头几段没颜色、后面段落正常，重进又好了"。
+            //    先排序再顺序写，位置单调递增，样式一条都不会丢。
+            spans.sortWith(compareBy<PendingSpan> { it.start }.thenBy { it.end })
+            for (span in spans) {
                 addStyle(
-                    spanStyle = SpanStyle(color = tint.color),
-                    range = TextRange(tintStart, tintEnd),
+                    spanStyle = span.style,
+                    range = TextRange(span.start, span.end),
                     expandPolicy = ExpandPolicy.InsideOnly,
                 )
             }
@@ -232,31 +240,37 @@ fun TextFieldBuffer.ensureParagraphIndent(indent: String = FIRST_LINE_INDENT): B
     return true
 }
 
-/** 每个断句点之后的第一个文字加粗放大；标点本身不放大。 */
-private fun TextFieldBuffer.applySentenceLead(start: Int, end: Int, size: TextUnit) {
-    val heads = ArrayList<Int>(8)
-    var atSentenceStart = true
-    var index = start
-    while (index < end) {
-        val char = charAt(index)
-        if (isLeadText(char)) {
-            if (atSentenceStart) {
-                heads.add(index)
-                atSentenceStart = false
-            }
-        } else {
-            // 标点、符号、空白一律断句：它后面第一个文字就是新的句首
-            atSentenceStart = true
-        }
-        index++
+/**
+ * 段落内句首相对位置的缓存。
+ *
+ * 输出变换每次布局都要重跑，逐字扫全章找句首这件事不该跟着章节变长而变贵：
+ * 段落文本没变就直接复用上次的句首位置，粘贴大段、滚动、改一个字都只算真正变化的那段。
+ */
+private object SentenceHeadCache {
+    private const val MAX_ENTRIES = 512
+
+    private val cache = object : LinkedHashMap<String, IntArray>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, IntArray>) =
+            size > MAX_ENTRIES
     }
-    // 每句的句首都收齐后再统一落样式，从后往前插入：区间表每次插入都会重排，
-    // 倒序不会让已插入的区间失效；先前边插边算容易只保住最靠前的那个。
-    for (head in heads.asReversed()) {
-        addStyle(
-            spanStyle = SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = size),
-            range = TextRange(head, head + 1),
-            expandPolicy = ExpandPolicy.InsideOnly,
-        )
+
+    /** 断句点之后的第一个文字才算句首；标点、符号、空白一律断句。 */
+    fun headsOf(paragraph: String): IntArray {
+        synchronized(cache) { cache[paragraph] }?.let { return it }
+        val heads = ArrayList<Int>(8)
+        var atSentenceStart = true
+        for (index in paragraph.indices) {
+            if (isLeadText(paragraph[index])) {
+                if (atSentenceStart) {
+                    heads.add(index)
+                    atSentenceStart = false
+                }
+            } else {
+                atSentenceStart = true
+            }
+        }
+        val result = heads.toIntArray()
+        synchronized(cache) { cache[paragraph] = result }
+        return result
     }
 }

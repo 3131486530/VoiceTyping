@@ -236,13 +236,11 @@ fun WriterScreen(
     }
     // 高亮以文字颜色呈现：区间按当前正文重算后交给渲染层，不写进 TextFieldState，
     // 因此删改文字不会残留错位的着色区间。
-    // 着色只算视口附近的一段：单帧成本不再随章节字数线性增长，
-    // 配合段落级缓存，输入一次只重算光标所在段落
-    var tintWindow by remember { mutableStateOf(IntRange(0, EDITOR_TINT_WINDOW_MARGIN * 2)) }
+    // 整章一次算清，不再按视口开窗：窗口要等布局就绪，粘贴大段文本时算不准，
+    // 还会和重新布局互相触发；成本靠段落级缓存 + 正则缓存压住。
     val editorTints: List<TextTint> = rememberEditorTints(
         text = editorText,
         groups = highlightGroups,
-        window = tintWindow,
     )
     val matches = remember(editorText, findQuery, caseSensitive) {
         if (findQuery.isEmpty()) emptyList() else findMatches(editorText, findQuery, caseSensitive)
@@ -610,8 +608,6 @@ fun WriterScreen(
                     lineHeightScale = lineHeightScale,
                     layout = layout,
                     tints = editorTints,
-                    tintWindow = tintWindow,
-                    onTintWindowChange = { next -> tintWindow = next },
                     pairSymbols = quickSymbols,
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
@@ -1053,8 +1049,6 @@ private fun ChapterEditor(
     lineHeightScale: Float,
     layout: LayoutOptions,
     tints: List<TextTint> = emptyList(),
-    tintWindow: IntRange = IntRange(0, EDITOR_TINT_WINDOW_MARGIN * 2),
-    onTintWindowChange: (IntRange) -> Unit = {},
     pairSymbols: List<PunctuationSymbol> = emptyList(),
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
@@ -1072,45 +1066,18 @@ private fun ChapterEditor(
 
     // 自动排版放在渲染层：段首缩进、句首放大、高亮都只在显示时生成，
     // 既不进 TextFieldState（退格删不掉缩进），也不落盘（换设备重算即可）。
-    // 视口字符窗口：样式只生成"看得到的部分 + 上下各一段余量"。
-    // 输出变换每次布局都会整体重跑，窗口把它的成本从 O(全章字数) 压成 O(视口)。
-    LaunchedEffect(textLayoutResult, scrollState.value) {
-        val result = textLayoutResult ?: return@LaunchedEffect
-        val maxHeight = result.layoutInput.constraints.maxHeight
-        val viewportHeight = if (maxHeight <= 0 || maxHeight == Constraints.Infinity) {
-            result.size.height.toFloat()
-        } else {
-            maxHeight.toFloat()
-        }
-        val top = scrollState.value.toFloat()
-        val startOffset = result.getOffsetForPosition(Offset(0f, top))
-        val endOffset = result.getOffsetForPosition(Offset(0f, top + viewportHeight))
-        val from = (startOffset - EDITOR_TINT_WINDOW_MARGIN).coerceAtLeast(0)
-        val to = (endOffset + EDITOR_TINT_WINDOW_MARGIN).coerceAtLeast(from)
-        val current = tintWindow
-        // 只在窗口真的挪出去一段后更新：否则每次布局都会改输出变换，互相触发无休止
-        if (from < current.first - EDITOR_TINT_WINDOW_SHIFT ||
-            from > current.first + EDITOR_TINT_WINDOW_SHIFT ||
-            to < current.last - EDITOR_TINT_WINDOW_SHIFT ||
-            to > current.last + EDITOR_TINT_WINDOW_SHIFT
-        ) {
-            onTintWindowChange(from..to)
-        }
-    }
-
+    // 这里不再维护视口字符窗口：窗口要求布局结果先就绪，粘贴大段文本时算不出正确范围，
+    // 首屏会整块没色；窗口与重新布局还会互相触发。整章算清后单帧成本由段落缓存兜住。
     val autoStyle = remember(
         fontSizeSp,
         layout.firstLineIndentEnabled,
         layout.sentenceLeadEnabled,
         tints,
-        tintWindow.first,
-        tintWindow.last,
     ) {
         AutoStyleConfig(
             fontSizeSp = fontSizeSp,
             leadEnabled = layout.sentenceLeadEnabled,
             tints = tints,
-            window = tintWindow,
         )
     }
     val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }

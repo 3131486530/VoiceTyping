@@ -224,10 +224,14 @@ data class HighlightRange(
 
 /** 高亮匹配引擎：字面量与正则两种模式，命中区间做重叠合并。 */
 object HighlightMatcher {
-    /** 单次渲染最多着色条数，防止 `.*` 之类表达式拖慢绘制 */
-    const val MAX_RANGES = 600
+    /**
+     * 单次渲染最多着色条数，防止 `.*` 之类表达式拖慢绘制。
+     * 粘贴整篇对话时命中数很容易过千，上限压太低会出现"前面着色、后面整段没色"，
+     * 这里放宽到 3000；真正防拖慢靠排序后一次性写入，而不是少着色。
+     */
+    const val MAX_RANGES = 3_000
 
-    private const val MAX_MATCHES_PER_PATTERN = 400
+    private const val MAX_MATCHES_PER_PATTERN = 1_500
 
     /** 正则编译缓存：同一条正则每帧都被重新编译是这个模块最大的隐性开销 */
     private val regexCache = object : LinkedHashMap<String, Regex>(32, 0.75f, true) {
@@ -283,25 +287,19 @@ object HighlightMatcher {
     fun findTints(
         text: String,
         groups: List<HighlightGroup>,
-        window: IntRange = IntRange(0, Int.MAX_VALUE),
     ): List<TextTint> {
         if (text.isEmpty() || groups.isEmpty()) return emptyList()
         val crossesParagraph = groups.any { group ->
             group.items.any { it.keyword.contains('\n') }
         }
-        // 窗口两端对齐到段落边界：半段被切开会让着色在段落中间断掉
-        val winEnd = window.last.coerceIn(0, text.length)
         if (crossesParagraph) {
-            return findRanges(text, groups)
-                .filter { it.end > window.first.coerceIn(0, text.length) && it.start < winEnd }
-                .map { range ->
-                    TextTint(range.start, range.end, parseHighlightColor(range.colorHex))
-                }
+            return findRanges(text, groups).map { range ->
+                TextTint(range.start, range.end, parseHighlightColor(range.colorHex))
+            }
         }
         val out = ArrayList<TextTint>()
-        var lineStart = window.first.coerceIn(0, text.length)
-        while (lineStart > 0 && text[lineStart - 1] != '\n') lineStart--
-        while (lineStart < winEnd) {
+        var lineStart = 0
+        while (lineStart < text.length) {
             if (out.size >= MAX_RANGES) break
             var lineEnd = text.indexOf('\n', lineStart)
             if (lineEnd < 0) lineEnd = text.length
