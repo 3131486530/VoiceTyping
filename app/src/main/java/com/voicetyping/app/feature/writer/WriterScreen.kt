@@ -1,5 +1,13 @@
 package com.voicetyping.app.feature.writer
 
+import android.content.Context
+import android.graphics.RectF
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.toArgb
+import com.voicetyping.app.feature.richtext.NativeSelectionFormatPopup
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
@@ -104,9 +112,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import com.voicetyping.app.data.RichBody
-import com.voicetyping.app.feature.richtext.NoSystemTextMenu
 import com.voicetyping.app.feature.richtext.AutoStyleConfig
-import com.voicetyping.app.feature.richtext.SelectionFormatPopup
 import com.voicetyping.app.feature.richtext.TextTint
 import com.voicetyping.app.feature.richtext.autoOutputTransformation
 import com.voicetyping.app.feature.richtext.leadOffsetsOf
@@ -209,7 +215,8 @@ fun WriterScreen(
     var renameTitle by remember { mutableStateOf("") }
     var deletingChapter by remember { mutableStateOf<ChapterMeta?>(null) }
 
-    val fieldState = rememberTextFieldState()
+    // 正文内核换成原生 EditText：DynamicLayout 增量重排，长章节连续输入才跟得上手
+    val editorHandle = remember { ChapterEditorHandle() }
 
     var showFind by remember { mutableStateOf(false) }
     var showReplace by remember { mutableStateOf(false) }
@@ -234,7 +241,7 @@ fun WriterScreen(
     var caretTarget by remember { mutableStateOf(initialCaret) }
 
     // 章节正文可能十万字级：只在文本真正变化时做一次 toString，避免每次重组都整篇拷贝
-    val editorText = remember(fieldState.text) { fieldState.text.toString() }
+    val editorText = editorHandle.text
     val highlightGroups = remember(highlightConfig, dialogueHighlight, dialogueColorHex) {
         buildList<HighlightGroup> {
             // 命中区间"先出现的分组优先"（重叠部分直接丢弃），自定义词库更具体，
@@ -275,7 +282,8 @@ fun WriterScreen(
         val safe = ((index % matches.size) + matches.size) % matches.size
         matchIndex = safe
         val range = matches[safe]
-        fieldState.edit { selection = TextRange(range.first, range.last + 1) }
+        editorHandle.setSelection(range.first, range.last + 1)
+        editorHandle.scrollToOffset(range.first)
     }
 
     val currentChapter = chapters.firstOrNull { it.id == currentChapterId }
@@ -317,7 +325,7 @@ fun WriterScreen(
     // 上报做了 150ms 空闲去抖，所以任何可能落盘或切章的动作都必须先把编辑器里的最新正文
     // 推上去，否则 ViewModel 手里还是上一次上报的旧文本，最后几个字会被写丢。
     val flushEditorAndSave: () -> Unit = {
-        viewModel.onBodyChange(fieldState.collectRichBody(fontSizeSp))
+        viewModel.onBodyChange(editorHandle.collectRichBody(fontSizeSp))
         viewModel.flushNow()
     }
 
@@ -334,7 +342,7 @@ fun WriterScreen(
 
     LaunchedEffect(currentChapterId, loading) {
         if (!loading) {
-            speedBase = countWords(fieldState.text.toString())
+            speedBase = countWords(editorHandle.text)
             speedStart = System.currentTimeMillis()
         }
     }
@@ -356,7 +364,7 @@ fun WriterScreen(
             localMessage = "当前标签页没有正文，无法整理"
             return
         }
-        val current = fieldState.text.toString()
+        val current = editorHandle.text
         if (current.isEmpty()) {
             localMessage = "当前正文为空，无需整理"
             return
@@ -364,16 +372,13 @@ fun WriterScreen(
         val output = ParagraphFormatter.format(
             text = current,
             options = ParagraphFormatOptions.fromSettings(settings),
-            cursorOffset = fieldState.selection.end,
+            cursorOffset = editorHandle.selectionEnd,
         )
         if (output.text == current) {
             localMessage = "当前正文已符合整理规则，无需改动"
             return
         }
-        fieldState.edit {
-            replace(0, length, output.text)
-            selection = TextRange(output.cursorOffset.coerceIn(0, output.text.length))
-        }
+        editorHandle.replaceAll(output.text, output.cursorOffset)
         localMessage = "已按规则整理段落"
     }
 
@@ -382,12 +387,7 @@ fun WriterScreen(
             localMessage = "请先打开要输入的章节"
             return
         }
-        fieldState.edit {
-            val start = selection.start.coerceIn(0, length)
-            val end = selection.end.coerceIn(start, length)
-            replace(start, end, raw)
-            selection = TextRange((start + caretOffset).coerceIn(start, start + raw.length))
-        }
+        editorHandle.insertAtCursor(raw, caretOffset)
     }
 
     fun insertSymbol(symbol: PunctuationSymbol) {
@@ -574,18 +574,17 @@ fun WriterScreen(
                     onReplaceOne = {
                         if (matches.isNotEmpty()) {
                             val range = matches[safeMatchIndex]
-                            fieldState.edit {
-                                replace(range.first, range.last + 1, replaceQuery)
-                                selection = TextRange(range.first + replaceQuery.length)
-                            }
+                            editorHandle.replaceRange(
+                                range.first,
+                                range.last + 1,
+                                replaceQuery,
+                            )
                         }
                     },
                     onReplaceAll = {
                         if (matches.isNotEmpty()) {
-                            fieldState.edit {
-                                for (range in matches.asReversed()) {
-                                    replace(range.first, range.last + 1, replaceQuery)
-                                }
+                            for (range in matches.asReversed()) {
+                                editorHandle.replaceRange(range.first, range.last + 1, replaceQuery)
                             }
                             matchIndex = 0
                         }
@@ -619,7 +618,7 @@ fun WriterScreen(
                 }
 
                 else -> ChapterEditor(
-                    fieldState = fieldState,
+                    handle = editorHandle,
                     text = text,
                     richBody = richBody,
                     onBodyChange = viewModel::onBodyChange,
@@ -1062,7 +1061,7 @@ private fun ChapterRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChapterEditor(
-    fieldState: TextFieldState,
+    handle: ChapterEditorHandle,
     text: String,
     richBody: RichBody,
     onBodyChange: (RichBody) -> Unit,
@@ -1079,166 +1078,137 @@ private fun ChapterEditor(
     perfOverlay: Boolean = false,
     onCaretConsumed: () -> Unit = {},
 ) {
-    val scrollState = rememberScrollState()
+    var showFormatBar by remember { mutableStateOf(false) }
     var lastReported by remember { mutableStateOf(text) }
-    // 输入事务要判断回车是否落在符号对中间，需要"变更前正文"；由事务自身维护即可。
-    val previousText = remember { AtomicReference(fieldState.text.toString()) }
-    // Markdown 标记已整体移除，回车跳出只认快捷输入栏的标点
-    val lineBreakSymbols = remember(pairSymbols) { pairSymbols }
-    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    // 性能浮层：输入事务与输出变换的耗时用 AtomicLong 累计，避免在输入路径上写状态触发重组。
-    val inputCostMs = remember { AtomicLong(0L) }
-    val outputCostMs = remember { AtomicLong(0L) }
+    var reportJob by remember { mutableStateOf<Job?>(null) }
+    var anchor by remember { mutableStateOf<RectF?>(null) }
+    var scrollY by remember { mutableIntStateOf(0) }
+    var maxScroll by remember { mutableIntStateOf(0) }
     var perfText by remember { mutableStateOf("") }
-    LaunchedEffect(perfOverlay) {
-        if (!perfOverlay) return@LaunchedEffect
-        var last = withFrameNanos { it }
-        var worst = 0L
-        var drops = 0
-        var frames = 0
-        while (true) {
-            val now = withFrameNanos { it }
-            val deltaMs = (now - last) / 1_000_000L
-            last = now
-            if (deltaMs >= 24L) drops++
-            if (deltaMs > worst) worst = deltaMs
-            frames++
-            if (frames >= 45) {
-                perfText = "帧峰值 ${worst}ms 掉帧 $drops/$frames 输入 ${inputCostMs.get()}ms 变换 ${outputCostMs.get()}ms"
-                worst = 0L
-                drops = 0
-                frames = 0
+    val scope = rememberCoroutineScope()
+    val localContext = LocalContext.current
+
+    // 进章节就把键盘叫起来，和原来 BasicTextField 拿到焦点即弹键盘的手感一致
+    LaunchedEffect(handle.attached) {
+        if (!handle.attached) return@LaunchedEffect
+        val view = handle.editor ?: return@LaunchedEffect
+        view.post {
+            val imm = localContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    if (perfOverlay) {
+        LaunchedEffect(Unit) {
+            var last = 0L
+            var worst = 0L
+            var drops = 0
+            var frames = 0
+            while (true) {
+                withFrameNanos { now ->
+                    if (last != 0L) {
+                        val deltaMs = (now - last) / 1_000_000L
+                        if (deltaMs >= 24L) drops++
+                        if (deltaMs > worst) worst = deltaMs
+                    }
+                    last = now
+                    frames++
+                    if (frames >= 45) {
+                        perfText = "帧峰值 ${worst}ms 掉帧 $drops/$frames"
+                        worst = 0L
+                        drops = 0
+                        frames = 0
+                    }
+                }
             }
         }
     }
-    var showFormatBar by remember { mutableStateOf(false) }
 
-    // 自动排版放在渲染层：段首缩进、句首放大、高亮都只在显示时生成，
-    // 既不进 TextFieldState（退格删不掉缩进），也不落盘（换设备重算即可）。
-    // 这里不再维护视口字符窗口：窗口要求布局结果先就绪，粘贴大段文本时算不出正确范围，
-    // 首屏会整块没色；窗口与重新布局还会互相触发。整章算清后单帧成本由段落缓存兜住。
-    val autoStyle = remember(
-        fontSizeSp,
-        layout.firstLineIndentEnabled,
-        layout.sentenceLeadEnabled,
-        tints,
-        leadOffsets,
-    ) {
-        AutoStyleConfig(
-            fontSizeSp = fontSizeSp,
-            leadEnabled = layout.sentenceLeadEnabled,
-            tints = tints,
-            leadOffsets = leadOffsets,
-            costSink = if (perfOverlay) outputCostMs else null,
-        )
+    // 上报去抖没有变：连续输入只留最后一次，收手 150ms 再整章打包上报。
+    // 换成原生内核后整章字符串拷贝与样式计算已经不是瓶颈，但打包 RichBody 仍会驱动
+    // 整个写作页重组，没必要每键一次。
+    val reportNow: () -> Unit = {
+        reportJob?.cancel()
+        reportJob = null
+        lastReported = handle.text
+        onBodyChange(handle.collectRichBody(fontSizeSp))
     }
-    val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }
-
-    // 选区出现就浮出格式条，收起自动隐藏
-    LaunchedEffect(fieldState) {
-        snapshotFlow { fieldState.selection }.collect { selection ->
-            showFormatBar = !selection.collapsed
+    val reportLater: () -> Unit = {
+        reportJob?.cancel()
+        reportJob = scope.launch {
+            delay(REPORT_IDLE_MS)
+            onBodyChange(handle.collectRichBody(fontSizeSp))
         }
     }
 
     // 缩进是真实字符：切章、外部改写、开关切换后整篇对齐一次，
     // 光标落在缩进之后，正文里也确实是两个全角空格。
     val syncFirstLineIndent: () -> Unit = {
-        var changed = fieldState.normalizeFirstLineIndent(layout.firstLineIndentEnabled)
-        // 空章节没有可对齐的正文，normalize 会原样返回；这里直接给光标所在段
-        // 补一组缩进，保证一进章节光标就落在缩进之后，是缩进起笔而不是顶格起笔。
-        if (!changed && layout.firstLineIndentEnabled && fieldState.paragraphIndentMissing()) {
-            fieldState.edit { ensureParagraphIndent() }
+        var changed = handle.normalizeFirstLineIndent(layout.firstLineIndentEnabled)
+        if (!changed && layout.firstLineIndentEnabled && handle.paragraphIndentMissing()) {
+            handle.ensureParagraphIndent()
             changed = true
         }
-        if (changed) {
-            lastReported = fieldState.text.toString()
-            previousText.set(lastReported)
-            onBodyChange(fieldState.collectRichBody(fontSizeSp))
-        }
+        if (changed) reportNow()
     }
 
-    LaunchedEffect(layout.firstLineIndentEnabled) { syncFirstLineIndent() }
-
-    // 新章节的第一段没有"回车"动作，回车补缩进那条路永远覆盖不到它；
-    // 这里在输入法组词结束、且光标所在段缺缩进时就地补一次，只动当前段不碰全篇。
-    LaunchedEffect(fieldState) {
-        snapshotFlow { fieldState.text.length to fieldState.composition }
-            .collect { (_, composing) ->
-                if (composing != null || !layout.firstLineIndentEnabled) return@collect
-                if (!fieldState.paragraphIndentMissing()) return@collect
-                // 只补当前段的字符；落盘交给下面监听 fieldState 的保存逻辑
-                fieldState.edit { ensureParagraphIndent() }
-            }
+    // 原生编辑框要等挂上之后才能写正文，所以这三个回灌都盯着 attached
+    LaunchedEffect(handle.attached, layout.firstLineIndentEnabled) {
+        if (!handle.attached) return@LaunchedEffect
+        syncFirstLineIndent()
     }
-    // 切章 / 导入：整章连同样式一起恢复，正文与样式在同一个 edit 事务里提交
-    LaunchedEffect(richBody) {
-        val current = fieldState.text.toString()
+
+    // 切章 / 导入：整章连同样式一起恢复
+    LaunchedEffect(richBody, handle.attached) {
+        if (!handle.attached) return@LaunchedEffect
+        val current = handle.text
         if (current == richBody.text) return@LaunchedEffect
         if (isLocalEditContinuation(current, richBody.text)) return@LaunchedEffect
         lastReported = richBody.text
-        fieldState.restoreRichBody(richBody, fontSizeSp)
-        previousText.set(richBody.text)
+        handle.restoreRichBody(richBody, fontSizeSp)
         syncFirstLineIndent()
     }
+
     // 外部改写（段落整理、查找替换）：旧样式区间已对不上新正文，直接退回纯文本
-    LaunchedEffect(text) {
-        val current = fieldState.text.toString()
+    LaunchedEffect(text, handle.attached) {
+        if (!handle.attached) return@LaunchedEffect
+        val current = handle.text
         if (current == text) return@LaunchedEffect
         if (isLocalEditContinuation(current, text)) return@LaunchedEffect
         lastReported = text
-        fieldState.restoreRichBody(RichBody(text), fontSizeSp)
-        previousText.set(text)
+        handle.restoreRichBody(RichBody(text), fontSizeSp)
         syncFirstLineIndent()
     }
-    // 跳转定位：正文同步完成后再落光标，避免定位到旧文本
-    LaunchedEffect(caretTarget, text) {
-        val target = caretTarget ?: return@LaunchedEffect
-        if (fieldState.text.toString() != text) return@LaunchedEffect
-        fieldState.edit { selection = TextRange(target.coerceIn(0, fieldState.text.length)) }
-        onCaretConsumed()
-    }
-    LaunchedEffect(fieldState, autoReplaceEnabled, replacementRules) {
-        var previous = fieldState.text.toString()
-        snapshotFlow { fieldState.text.toString() }.collectLatest { value ->
-            var latest = value
-            // 命中替换规则就在本次变更里直接改写，随后的快照会带回改写结果
-            if (latest != previous &&
-                autoReplaceEnabled &&
-                replacementRules.isNotEmpty() &&
-                AutoReplacer.applyIfMatched(fieldState, previous, replacementRules)
-            ) {
-                latest = fieldState.text.toString()
+
+    // 新章节的第一段没有"回车"动作，回车补缩进那条路永远覆盖不到它；
+    // 这里在输入法组词结束、且光标所在段缺缩进时就地补一次，只动当前段不碰全篇。
+    LaunchedEffect(handle.attached, layout.firstLineIndentEnabled) {
+        if (!handle.attached) return@LaunchedEffect
+        snapshotFlow { handle.text.length to handle.composing }
+            .collect { (_, composing) ->
+                if (composing || !layout.firstLineIndentEnabled) return@collect
+                if (!handle.paragraphIndentMissing()) return@collect
+                handle.ensureParagraphIndent()
             }
-            previous = latest
-            previousText.set(latest)
-            val changed = latest != lastReported
-            if (changed) {
-                lastReported = latest
-                // 连续输入时不必每键都往上层报一次：collectRichBody 会把整章正文连同上百个
-                // 样式区间重新打包成 RichBody，再驱动整个写作页重组，这是长章节掉帧的主要
-                // 非布局来源。收手 150ms 再报，输入中新值到来就取消上一次待报；
-                // 字数统计直接读编辑器正文，自动保存本身还有数百毫秒延迟，肉眼无感。
-                delay(REPORT_IDLE_MS)
-                onBodyChange(fieldState.collectRichBody(fontSizeSp))
-            }
-        }
     }
 
-    val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
-        color = MaterialTheme.colorScheme.onBackground,
-        fontSize = fontSizeSp.sp,
-        lineHeight = (fontSizeSp * lineHeightScale).sp,
-        letterSpacing = layout.letterSpacingSp.sp,
-        // 中文逐字可断行，Simple 的断行结果与默认 Paragraph 一致，
-        // 但不跑整套 Unicode 断行分析；长章节每次重排都要重跑一遍，这里是纯赚的。
-        lineBreak = LineBreak.Simple,
-    )
+    // 跳转定位：正文同步完成后再落光标，避免定位到旧文本
+    LaunchedEffect(caretTarget, text, handle.attached) {
+        val target = caretTarget ?: return@LaunchedEffect
+        if (!handle.attached) return@LaunchedEffect
+        if (handle.text != text) return@LaunchedEffect
+        handle.setSelection(target.coerceIn(0, handle.text.length))
+        handle.scrollToOffset(target)
+        onCaretConsumed()
+    }
+
     val titleColor = if (layout.chapterTitleColorArgb == 0) {
         MaterialTheme.colorScheme.onBackground
     } else {
         Color(layout.chapterTitleColorArgb)
     }
+    val textColorArgb = MaterialTheme.colorScheme.onBackground.toArgb()
+    val cursorColorArgb = MaterialTheme.colorScheme.primary.toArgb()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val contentMaxWidth = maxWidth
@@ -1275,98 +1245,58 @@ private fun ChapterEditor(
             }
 
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                NoSystemTextMenu {
-                    BasicTextField(
-                        state = fieldState,
-                        // 样式在输入事务内同步写入：文本和样式同一帧提交，不再等监听器下一帧补，
-                        // 也不会出现"先一帧纯文本再补样式"的闪烁。
-                        inputTransformation = remember(
-                            lineBreakSymbols,
-                            layout.pairJumpEnabled,
-                            layout.firstLineIndentEnabled,
-                        ) {
-                            InputTransformation {
-                                // 回车先按"跳出符号对 / 有序列表接序"处理；样式由渲染层生成，
-                                // 这里不再重建 span，输入事务保持轻量。
-                                val enterNanos = System.nanoTime()
-                                val before = previousText.get()
-                                val after = asCharSequence()
-                                // 只有长度变化 1~2 才可能是回车；其余按键直接跳过，
-                                // 免掉每键一次的整章 diff（原来每次按键都要比对十万字）
-                                if (after.length - before.length in 1..2) {
-                                    applySmartLineBreak(before, lineBreakSymbols, layout.pairJumpEnabled)
-                                    // 换行落地后立刻补段首缩进，光标随之落在缩进之后
-                                    if (layout.firstLineIndentEnabled) {
-                                        applyFirstLineIndentAfterEnter(before)
-                                    }
-                                }
-                                inputCostMs.set((System.nanoTime() - enterNanos) / 1_000_000L)
-                                previousText.set(after.toString())
-                            }
-                        },
-                        outputTransformation = outputTransformation,
-                        onTextLayout = { getResult -> textLayoutResult = getResult() },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(
-                                start = sidePadding,
-                                end = sidePadding,
-                                top = contentTopPadding,
-                                bottom = bottomPadding,
-                            )
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                if (event.key != Key.Backspace) return@onPreviewKeyEvent false
-                                if (fieldState.composition != null) return@onPreviewKeyEvent false
-                                val sel = fieldState.selection
-                                if (!sel.collapsed) return@onPreviewKeyEvent false
-                                val caret = sel.start
-                                if (caret <= 0) return@onPreviewKeyEvent false
-                                // 直接读 CharSequence，退格这条热路径不再整章拷贝
-                                val body: CharSequence = fieldState.text
-                                val segmentStart = body.lastIndexOf('\n', caret - 1) + 1
-                                // 光标停在段首缩进里、这一段还没写正文：整段并回上一段末尾，
-                                // 不再一个个吞掉缩进字符
-                                if (segmentStart > 0 &&
-                                    caret - segmentStart <= FIRST_LINE_INDENT.length &&
-                                    (segmentStart until caret).all {
-                                        val c = body[it]
-                                        c == ' ' || c == '\u3000' || c == '\t'
-                                    }
-                                ) {
-                                    val from = segmentStart - 1
-                                    fieldState.edit {
-                                        replace(from, caret, "")
-                                        selection = TextRange(from)
-                                    }
-                                    return@onPreviewKeyEvent true
-                                }
-                                false
-                            },
-                        textStyle = bodyStyle,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        scrollState = scrollState,
-                    )
-                }
+                NativeBodyEditor(
+                    handle = handle,
+                    fontSizeSp = fontSizeSp,
+                    lineHeightScale = lineHeightScale,
+                    letterSpacingSp = layout.letterSpacingSp,
+                    textColorArgb = textColorArgb,
+                    cursorColorArgb = cursorColorArgb,
+                    pairSymbols = pairSymbols,
+                    pairJumpEnabled = layout.pairJumpEnabled,
+                    firstLineIndentEnabled = layout.firstLineIndentEnabled,
+                    autoReplaceEnabled = autoReplaceEnabled,
+                    replacementRules = replacementRules,
+                    leadOffsets = leadOffsets,
+                    leadEnabled = layout.sentenceLeadEnabled,
+                    leadScale = AUTO_LEAD_SCALE,
+                    tints = tints,
+                    onTextChanged = { value ->
+                        if (value != lastReported) reportLater()
+                    },
+                    onSelectionChanged = {
+                        anchor = handle.selectionAnchorRect()
+                        showFormatBar = handle.hasSelection
+                    },
+                    onScrollChanged = { y, max ->
+                        scrollY = y
+                        maxScroll = max
+                        if (handle.hasSelection) anchor = handle.selectionAnchorRect()
+                    },
+                    onContentHeightChanged = { },
+                    onFocusFirst = { },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            start = sidePadding,
+                            end = sidePadding,
+                            top = contentTopPadding,
+                            bottom = bottomPadding,
+                        ),
+                )
 
-                SelectionFormatPopup(
-                    state = fieldState,
-                    layoutResult = textLayoutResult,
+                NativeSelectionFormatPopup(
+                    handle = handle,
+                    anchor = anchor,
                     baseFontSizeSp = fontSizeSp,
                     visible = showFormatBar,
                     contentOffsetX = sidePadding,
                     contentOffsetY = contentTopPadding,
-                    scrollOffsetPx = scrollState.value,
-                    onStylesChanged = {
-                        lastReported = fieldState.text.toString()
-                        onBodyChange(fieldState.collectRichBody(fontSizeSp))
-                    },
+                    onStylesChanged = { reportNow() },
                     onDismiss = { showFormatBar = false },
                 )
 
-                if (scrollState.maxValue > 0 &&
-                    (layout.scrollbarAlwaysVisible || scrollState.value > 0)
-                ) {
+                if (maxScroll > 0 && (layout.scrollbarAlwaysVisible || scrollY > 0)) {
                     val thumbColor = MaterialTheme.colorScheme.outlineVariant
                     Canvas(
                         modifier = Modifier
@@ -1375,7 +1305,7 @@ private fun ChapterEditor(
                             .width(4.dp)
                             .padding(vertical = 6.dp),
                     ) {
-                        val max = scrollState.maxValue.toFloat()
+                        val max = maxScroll.toFloat()
                         val viewport = size.height
                         if (max > 0f && viewport > 0f) {
                             val content = viewport + max
@@ -1383,7 +1313,7 @@ private fun ChapterEditor(
                                 .coerceAtLeast(24.dp.toPx())
                                 .coerceAtMost(viewport)
                             val travel = viewport - thumb
-                            val offset = travel * (scrollState.value / max)
+                            val offset = travel * (scrollY / max)
                             drawRoundRect(
                                 color = thumbColor,
                                 topLeft = Offset(0f, offset),
@@ -1410,32 +1340,9 @@ private fun ChapterEditor(
                     )
                 }
 
+                // 专注模式：只留光标所在段落，其余压暗。
+                // 行位置直接问原生 Layout，不用再为整章量一遍文本。
                 if (layout.focusModeEnabled && text.isNotEmpty()) {
-                    val measurer = rememberTextMeasurer()
-                    val density = LocalDensity.current
-                    val textWidthPx = with(density) {
-                        (contentMaxWidth - sidePadding * 2).roundToPx()
-                    }.coerceAtLeast(1)
-                    val cursor = fieldState.selection.start.coerceIn(0, text.length)
-                    val lineBreakBefore = if (cursor == 0) -1 else text.lastIndexOf('\n', cursor - 1)
-                    val paragraphStart = lineBreakBefore + 1
-                    val lineBreakAfter = text.indexOf('\n', cursor)
-                    val paragraphEnd = if (lineBreakAfter < 0) text.length else lineBreakAfter
-                    val paragraphLayout = measurer.measure(
-                        text = AnnotatedString(text),
-                        style = bodyStyle,
-                        constraints = Constraints(maxWidth = textWidthPx),
-                    )
-                    val lastIndex = (text.length - 1).coerceAtLeast(0)
-                    val firstLine = paragraphLayout.getLineForOffset(
-                        paragraphStart.coerceIn(0, lastIndex),
-                    )
-                    val lastLine = paragraphLayout.getLineForOffset(
-                        (paragraphEnd - 1).coerceIn(0, lastIndex),
-                    )
-                    val scrollOffset = scrollState.value.toFloat()
-                    val clearTop = paragraphLayout.getLineTop(firstLine) - scrollOffset
-                    val clearBottom = paragraphLayout.getLineBottom(lastLine) - scrollOffset
                     val maskColor = MaterialTheme.colorScheme.background.copy(alpha = 0.78f)
                     Canvas(
                         modifier = Modifier
@@ -1447,6 +1354,26 @@ private fun ChapterEditor(
                                 bottom = bottomPadding,
                             )
                     ) {
+                        val view = handle.editor ?: return@Canvas
+                        val bodyLayout = view.layout ?: return@Canvas
+                        val body = handle.text
+                        if (body.isEmpty()) return@Canvas
+                        val maxIndex = body.length - 1
+                        val cursor = handle.selectionStart.coerceIn(0, body.length)
+                        val breakBefore = if (cursor == 0) -1 else body.lastIndexOf('\n', cursor - 1)
+                        val paragraphStart = breakBefore + 1
+                        val breakAfter = body.indexOf('\n', cursor)
+                        val paragraphEnd = if (breakAfter < 0) body.length else breakAfter
+                        val firstLine = bodyLayout.getLineForOffset(
+                            paragraphStart.coerceIn(0, maxIndex),
+                        )
+                        val lastLine = bodyLayout.getLineForOffset(
+                            (paragraphEnd - 1).coerceIn(0, maxIndex),
+                        )
+                        val clearTop =
+                            bodyLayout.getLineTop(firstLine) + view.paddingTop - scrollY
+                        val clearBottom =
+                            bodyLayout.getLineBottom(lastLine) + view.paddingTop - scrollY
                         if (clearTop > 0f) {
                             drawRect(
                                 color = maskColor,
@@ -1496,6 +1423,9 @@ private fun WriterToolRow(
         }
     }
 }
+
+// 段首首字放大倍数，与 AutoStyle 里的 LEAD_SCALE 保持一致（那边是文件内私有常量）
+private const val AUTO_LEAD_SCALE = 1.24f
 
 private val wordCorners = listOf(
     Alignment.TopStart,
