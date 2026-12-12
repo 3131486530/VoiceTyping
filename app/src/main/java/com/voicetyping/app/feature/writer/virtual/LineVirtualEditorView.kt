@@ -399,6 +399,8 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
 
     private fun scrollStep(): Int = (lineHeightPx() * 0.6f).roundToInt().coerceAtLeast(6)
 
+    private fun drawSelection(canvas: Canvas) {
+        // 选区铺色：逐行取与 [from,to] 的交集，交给 Layout 算字形路径
         if (!hasSelection) return
         val from = min(caret, selectionAnchor)
         val to = max(caret, selectionAnchor)
