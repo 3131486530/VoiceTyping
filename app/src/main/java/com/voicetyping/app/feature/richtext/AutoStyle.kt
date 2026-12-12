@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 /** 段首缩进用的两个全角空格：真实字符，落盘、导出、阅读器都按字符算。 */
@@ -131,8 +130,6 @@ data class AutoStyleConfig(
      * 纯文本重排，收手后再一次性补齐装饰，视觉上只是样式晚到一瞬。
      */
     val typing: Boolean = false,
-    /** 句首放大用的固定行高（sp），0 表示跟随正文；写死之后放大字号不会撑高行，输入与收手切换不跳行。 */
-    val lineHeightSp: Float = 0f,
 )
 
 /**
@@ -161,15 +158,7 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
         if (config.typing) return@OutputTransformation
         if (length > 0) {
             val leadStyle = if (config.leadEnabled && config.leadOffsets.isNotEmpty()) {
-                SpanStyle(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = (config.fontSizeSp * LEAD_SCALE).sp,
-                    lineHeight = if (config.lineHeightSp > 0f) {
-                        config.lineHeightSp.sp
-                    } else {
-                        TextUnit.Unspecified
-                    },
-                )
+                SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = (config.fontSizeSp * LEAD_SCALE).sp)
             } else {
                 null
             }

@@ -1115,7 +1115,6 @@ private fun ChapterEditor(
         tints,
         leadOffsets,
         deferStyle,
-        lineHeightScale,
     ) {
         AutoStyleConfig(
             fontSizeSp = fontSizeSp,
@@ -1123,7 +1122,6 @@ private fun ChapterEditor(
             tints = tints,
             leadOffsets = leadOffsets,
             typing = deferStyle,
-            lineHeightSp = fontSizeSp * lineHeightScale,
         )
     }
     val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }
