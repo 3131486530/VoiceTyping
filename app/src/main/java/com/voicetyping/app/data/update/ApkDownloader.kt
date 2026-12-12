@@ -24,9 +24,7 @@ private val DOWNLOAD_SOURCES = listOf(
     DownloadSource("", "直连"),
     DownloadSource("https://gh-proxy.com/", "gh-proxy"),
     DownloadSource("https://ghfast.top/", "ghfast"),
-    DownloadSource("https://gh.llkk.cc/", "llkk"),
-    DownloadSource("https://ghproxy.net/", "ghproxy"),
-    DownloadSource("https://ghp.ci/", "ghp"),
+    DownloadSource("https://gh-proxy.org/", "gh-proxy-org"),
 )
 
 /**

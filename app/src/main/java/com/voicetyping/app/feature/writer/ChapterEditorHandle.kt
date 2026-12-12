@@ -721,7 +721,7 @@ class ChapterEditorHandle {
         if (editable.isEmpty()) return
         val index = offset.coerceIn(0, editable.length - 1)
         val line = layout.getLineForOffset(index)
-        val y = layout.getLineTop(line).toInt()
+        val y = layout.getLineTop(line)
         view.scrollTo(0, (y - view.height / 3).coerceAtLeast(0))
     }
 

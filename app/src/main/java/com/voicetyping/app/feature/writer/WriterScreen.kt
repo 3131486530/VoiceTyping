@@ -1080,7 +1080,7 @@ private fun ChapterEditor(
         val view = handle.editor ?: return@LaunchedEffect
         view.post {
             val imm = localContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+            imm?.showSoftInput(view, 0)
         }
     }
 
