@@ -165,7 +165,13 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
                     var paragraphEnd = paragraphStart
                     while (paragraphEnd < length && charAt(paragraphEnd) != '\n') paragraphEnd++
                     if (paragraphEnd > paragraphStart) {
-                        val paragraph = subSequence(paragraphStart, paragraphEnd).toString()
+                        val builder = StringBuilder(paragraphEnd - paragraphStart)
+                        var index = paragraphStart
+                        while (index < paragraphEnd) {
+                            builder.append(charAt(index))
+                            index++
+                        }
+                        val paragraph = builder.toString()
                         for (head in SentenceHeadCache.headsOf(paragraph)) {
                             val at = paragraphStart + head
                             spans.add(PendingSpan(at, at + 1, leadStyle))
