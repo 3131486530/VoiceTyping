@@ -108,6 +108,15 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
     private var lastCaretBlinkAt = 0L
     private var selectingByTouch = false
     private var draggingScroll = false
+    // 选区手柄：0 没在拖，1 拖起点，2 拖终点。没有它就只能长按整词，
+    // 手指想精调一个字的边界完全没处下手。
+    private var draggingHandle = 0
+    private var dragAccum = 0f
+    private var lastTapAt = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+    private val handleRadius = 6.5f * resources.displayMetrics.density
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var downX = 0f
     private var downY = 0f
     private var lastTouchY = 0f
@@ -325,6 +334,7 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
         drawSelection(canvas)
         drawComposing(canvas)
         drawCaret(canvas)
+        drawHandles(canvas)
     }
 
     private fun lineForY(y: Float): Int {
@@ -340,7 +350,55 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
         return lo
     }
 
-    private fun drawSelection(canvas: Canvas) {
+    /** 选区包络（view 坐标），浮层定位用它算中点，不再只认起点。 */
+    fun selectionBoundsInView(): RectF? {
+        if (!hasSelection || model.isEmpty()) return null
+        val from = min(caret, selectionAnchor)
+        val to = max(caret, selectionAnchor)
+        val a = caretRect(from) ?: return null
+        val b = caretRect(to) ?: return null
+        return RectF(
+            min(a.left, b.left),
+            min(a.top, b.top),
+            max(a.right, b.right),
+            max(a.bottom, b.bottom),
+        )
+    }
+
+    private fun drawHandles(canvas: Canvas) {
+        if (!hasSelection) return
+        drawHandle(canvas, min(caret, selectionAnchor))
+        drawHandle(canvas, max(caret, selectionAnchor))
+    }
+
+    private fun drawHandle(canvas: Canvas, offset: Int) {
+        val rect = caretRect(offset) ?: return
+        if (rect.bottom < -handleRadius * 4f || rect.top > height + handleRadius * 4f) return
+        val cx = rect.left
+        val cy = rect.bottom
+        val r = handleRadius
+        // 竖杆压在行底，圆柄落在行底之下，跟系统选区柄的位置感一致
+        canvas.drawRoundRect(cx - r * 0.28f, cy - r * 1.7f, cx + r * 0.28f, cy, r * 0.28f, r * 0.28f, handlePaint)
+        canvas.drawCircle(cx, cy + r * 0.95f, r, handlePaint)
+    }
+
+    private fun hitHandle(x: Float, y: Float): Int {
+        if (!hasSelection) return 0
+        val from = min(caret, selectionAnchor)
+        val to = max(caret, selectionAnchor)
+        val slop = handleRadius * 2.4f
+        fun hitAt(offset: Int): Boolean {
+            val rect = caretRect(offset) ?: return false
+            return x >= rect.left - slop && x <= rect.right + slop &&
+                y >= rect.bottom - slop && y <= rect.bottom + slop * 2.4f
+        }
+        if (hitAt(from)) return 1
+        if (hitAt(to)) return 2
+        return 0
+    }
+
+    private fun scrollStep(): Int = (lineHeightPx() * 0.6f).roundToInt().coerceAtLeast(6)
+
         if (!hasSelection) return
         val from = min(caret, selectionAnchor)
         val to = max(caret, selectionAnchor)
@@ -605,6 +663,17 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
                 downY = event.y
+                draggingHandle = hitHandle(event.x, event.y)
+                dragAccum = 0f
+                if (draggingHandle != 0) {
+                    // 手柄优先：落点在手柄上就不该再触发长按或移动光标
+                    lastTouchY = event.y
+                    removeCallbacks(longPressRunnable)
+                    longPressPosted = false
+                    scroller.forceFinished(true)
+                    lastTapAt = 0L
+                    return true
+                }
                 lastTouchY = event.y
                 selectingByTouch = false
                 draggingScroll = false
@@ -618,6 +687,22 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 velocityTracker?.addMovement(event)
+                if (draggingHandle != 0) {
+                    val offset = offsetAt(event.x, event.y)
+                    // 只动被拖的那一端，另一端钉住：这才是"精调边界"该有的手感
+                    if (draggingHandle == 1) {
+                        if (caret <= selectionAnchor) caret = offset else selectionAnchor = offset
+                    } else {
+                        if (caret >= selectionAnchor) caret = offset else selectionAnchor = offset
+                    }
+                    val edge = handleRadius * 4f
+                    if (event.y < edge) scrollBy(-scrollStep())
+                    if (event.y > height - edge) scrollBy(scrollStep())
+                    invalidate()
+                    onSelectionChanged?.invoke()
+                    lastTouchY = event.y
+                    return true
+                }
                 val dy = event.y - lastTouchY
                 val dx = abs(event.x - downX)
                 val movedY = abs(event.y - downY)
@@ -632,15 +717,30 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
                 if (!draggingScroll && (movedY > touchSlop || dx > touchSlop)) {
                     cancelLongPressIfPending()
                     draggingScroll = true
+                    // 越过 slop 的那一帧不吃累积位移，否则手指一抬就"跳"一段
+                    lastTouchY = event.y
+                    dragAccum = 0f
                 }
                 if (draggingScroll) {
-                    scrollBy((-dy).roundToInt())
+                    // 累积浮点位移再取整：慢速拖动时单帧不足 1px，直接 roundToInt 会被舍成 0，手感发滞
+                    dragAccum += -dy
+                    val step = dragAccum.roundToInt()
+                    if (step != 0) {
+                        dragAccum -= step
+                        scrollBy(step)
+                    }
                     lastTouchY = event.y
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 cancelLongPressIfPending()
+                if (draggingHandle != 0) {
+                    draggingHandle = 0
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    return true
+                }
                 velocityTracker?.let {
                     it.addMovement(event)
                     it.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
@@ -652,8 +752,24 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
                 }
                 if (!draggingScroll && !selectingByTouch) {
                     val offset = offsetAt(event.x, event.y)
-                    moveCaret(offset)
-                    showKeyboard()
+                    val now = System.currentTimeMillis()
+                    val doubleTap = now - lastTapAt <= ViewConfiguration.getDoubleTapTimeout() &&
+                        abs(event.x - lastTapX) <= touchSlop * 2f &&
+                        abs(event.y - lastTapY) <= touchSlop * 2f
+                    lastTapAt = now
+                    lastTapX = event.x
+                    lastTapY = event.y
+                    if (doubleTap && !model.isEmpty()) {
+                        val word = wordRangeAt(offset)
+                        selectionAnchor = word.first
+                        caret = word.second
+                        lastTapAt = 0L
+                        invalidate()
+                        onSelectionChanged?.invoke()
+                    } else {
+                        moveCaret(offset)
+                        showKeyboard()
+                    }
                 }
                 selectingByTouch = false
                 draggingScroll = false
@@ -663,6 +779,7 @@ internal class LineVirtualEditorView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 cancelLongPressIfPending()
+                draggingHandle = 0
                 selectingByTouch = false
                 draggingScroll = false
                 velocityTracker?.recycle()

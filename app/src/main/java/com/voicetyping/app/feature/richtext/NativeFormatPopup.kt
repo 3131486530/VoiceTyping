@@ -120,10 +120,11 @@ fun NativeSelectionFormatPopup(
                         ((windowSize.height * 0.45f).roundToInt()).coerceIn(0, maxY),
                     )
                 }
-                val contentLeft = anchorBounds.left + offsetXPx + box.left.roundToInt()
+                // 横向挂在选区中点正上方：挂左端时工具条整条往右铺，长选区里越看越偏
+                val contentCenterX = anchorBounds.left + offsetXPx + (box.left + box.right) / 2f
                 val contentTop = anchorBounds.top + offsetYPx + box.top.roundToInt()
                 val contentBottom = anchorBounds.top + offsetYPx + box.bottom.roundToInt()
-                val x = (contentLeft - popupWidth / 3).coerceIn(0, maxX)
+                val x = (contentCenterX - popupWidth / 2f).roundToInt().coerceIn(0, maxX)
                 val above = contentTop - popupHeight - POPUP_GAP_PX
                 val y = if (above > 0) above else contentBottom + POPUP_GAP_PX
                 return IntOffset(x, y.coerceIn(0, maxY))

@@ -561,8 +561,10 @@ class ChapterEditorHandle {
     /** 选区首字符的矩形，坐标相对编辑器视图（已扣除滚动）。 */
     fun selectionAnchorRect(): RectF? {
         val view = editor ?: return null
-        if (!hasSelection || view.model.isEmpty()) return null
-        return view.caretRectInView(selectionMin.coerceIn(0, view.model.length))
+        val bounds = view.selectionBoundsInView() ?: return null
+        // 浮层挂在选区上方正中：挂左端会让长选区里的工具条越看越偏
+        val midX = (bounds.left + bounds.right) / 2f
+        return RectF(midX, bounds.top, midX, bounds.top)
     }
 
     /** 把指定段落滚到可见位置，跳转定位用。 */
