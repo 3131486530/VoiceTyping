@@ -227,11 +227,13 @@ internal class ChapterEditText(context: Context) : EditText(context) {
     fun reportStyleFailure(error: Throwable) {
         if (styleFailureLogged) return
         styleFailureLogged = true
-        runCatching {
+        try {
             val dir = context.getExternalFilesDir(null) ?: context.filesDir
             File(dir, "style_error.log").appendText(
                 "=== ${System.currentTimeMillis()} ===\n${error.stackTraceToString()}\n",
             )
+        } catch (_: Throwable) {
+            // 写不进去就算了，不能因为记日志再崩一次
         }
     }
 }
@@ -391,6 +393,10 @@ private fun safelyStyle(view: EditText, block: () -> Unit) {
     try {
         block()
     } catch (t: Throwable) {
-        runCatching { (view as? ChapterEditText)?.reportStyleFailure(t) }
+        try {
+            (view as? ChapterEditText)?.reportStyleFailure(t)
+        } catch (_: Throwable) {
+            // 连落盘都失败也无所谓：正文没坏，只是这段没上色
+        }
     }
 }
