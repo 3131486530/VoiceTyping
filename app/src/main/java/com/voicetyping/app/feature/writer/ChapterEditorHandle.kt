@@ -85,13 +85,23 @@ class ChapterEditorHandle {
     // 段级增量的前提是整章已经着色过一次。任何整篇替换都会把已铺好的 span 冲掉，
     // 这里用 seeded 记账，未铺满时先补一次全篇重建，避免退化成“只有光标那一段有高亮”。
     private var autoStyleSeeded = false
-    private var autoStyleSeedLength = 0
+
+    // 长章节不做整章铺满：只维护"视口窗口"这一块 span。万字章节一次铺几千个 span
+    // 会把主线程按住好几秒，点开章节就是黑屏卡死再被系统杀掉。改成滚到哪铺到哪，
+    // 屏幕里的内容永远有色，span 总数也跟章节长度脱钩。
+    private var visibleFrom = 0
+    private var visibleTo = 0
+    private var hasVisibleRange = false
+    private var styledWindowFrom = -1
+    private var styledWindowTo = -1
+    private var styledWindowLength = -1
 
     internal fun attach(view: EditText) {
         editor = view
         attached = true
         // 新挂上的 EditText 里没有任何自动层 span，必须重新铺一次全章
         autoStyleSeeded = false
+        hasVisibleRange = false
         val body = view.text?.toString().orEmpty()
         text = body
         previousText = body
@@ -149,6 +159,7 @@ class ChapterEditorHandle {
         suppressReport = true
         editable.replace(0, editable.length, raw)
         autoStyleSeeded = false
+        hasVisibleRange = false
         clearUserSpans(editable)
         view.setSelection(caret.coerceIn(0, editable.length))
         previousText = raw
@@ -205,6 +216,7 @@ class ChapterEditorHandle {
         suppressReport = true
         editable.replace(0, editable.length, safe.text)
         autoStyleSeeded = false
+        hasVisibleRange = false
         clearUserSpans(editable)
         val length = editable.length
         for (span in safe.spans) {
@@ -355,6 +367,10 @@ class ChapterEditorHandle {
         autoCrossParagraph = groups.any { group ->
             group.items.any { it.keyword.contains('\n') }
         }
+        // 词库或配色换了，段落缓存里的旧结果一律作废：否则新词条要等那段文字被改动
+        // 才显色，看上去就是"有的段落怎么都不亮"
+        HighlightMatcher.clearParagraphCache()
+        resetStyleWindow()
         refreshAutoStyleAll()
         return true
     }
@@ -369,15 +385,30 @@ class ChapterEditorHandle {
         val length = editable.length
         autoStyleSeeded = false
         clearAutoSpans(editable, 0, length)
-        var start = 0
-        while (start <= length) {
+        if (length > AUTO_FULL_STYLE_LIMIT) {
+            // 长章：整篇铺满是主线程几千次 setSpan，进章节就卡死。这里只铺视口窗口，
+            // 剩下的交给滚动回调按屏补。
+            resetStyleWindow()
+            refreshAutoStyleWindow()
+            return
+        }
+        styleParagraphsIn(editable, 0, length)
+        autoStyleSeeded = true
+        styledWindowFrom = 0
+        styledWindowTo = length
+        styledWindowLength = length
+    }
+
+    /** 把 [from, to) 按段落切开逐段着色，段落之间互不影响。 */
+    private fun styleParagraphsIn(editable: Editable, from: Int, to: Int) {
+        if (to <= from) return
+        var start = from
+        while (start <= to) {
             val end = paragraphEnd(editable, start)
-            applyAutoStyleIn(editable, start, end)
-            if (end >= length) break
+            applyAutoStyleIn(editable, start, min(end, to))
+            if (end >= to) break
             start = end + 1
         }
-        autoStyleSeeded = true
-        autoStyleSeedLength = length
     }
 
     /**
@@ -391,37 +422,103 @@ class ChapterEditorHandle {
         val view = editor ?: return
         val editable = view.text ?: return
         if (editable.isEmpty()) return
-        if (autoCrossParagraph) {
-            refreshAutoStyleAll()
-            return
-        }
         val length = editable.length
-        if (!autoStyleSeeded) {
-            // 整章还没着色过：先整篇铺一次，之后每键只重建改动段
+        if (autoCrossParagraph || length <= AUTO_FULL_STYLE_LIMIT) {
+            // 短章每键整章重铺：成本就是段落数（几百次 setSpan），换来的是"整篇一定有色"，
+            // 不再依赖任何"铺过没铺过"的记账，少一条状态就少一处"只有光标段有色"的坑。
             refreshAutoStyleAll()
             return
         }
-        if (autoStyleSeedLength > 0 && kotlin.math.abs(length - autoStyleSeedLength) > AUTO_SEED_RESYNC_DELTA) {
-            // 一次跳变几千字，说明整篇被换过却没走重建路径，重新铺满
-            refreshAutoStyleAll()
-            return
-        }
-        autoStyleSeedLength = length
+        // 长章：改动那一小段立刻重建，其余靠视口窗口，单键成本与章节长度无关
         val at = anchor.coerceIn(0, length)
         val head = if (at == 0) 0 else paragraphStart(editable, at - 1)
-        // 往前多带一段：插入或删除换行会让上一段的末行跟着变
         val from = if (head > 0) paragraphStart(editable, head - 1) else 0
         val tail = paragraphEnd(editable, at)
-        // 往后也多带一段
         val to = if (tail < length) paragraphEnd(editable, tail + 1) else length
         clearAutoSpans(editable, from, to)
-        var start = from
-        while (start <= to) {
-            val end = paragraphEnd(editable, start)
-            applyAutoStyleIn(editable, start, min(end, to))
-            if (end >= to) break
-            start = end + 1
+        styleParagraphsIn(editable, from, to)
+        if (styledWindowFrom < 0 || styledWindowLength != length ||
+            at < styledWindowFrom || at > styledWindowTo
+        ) {
+            refreshAutoStyleWindow()
         }
+    }
+
+    /** 视图滚动/布局后由 ChapterEditText 回调：视口变了就补一次着色窗口。 */
+    internal fun onVisibleRangeChanged(from: Int, to: Int) {
+        if (to <= from) return
+        if (hasVisibleRange && from == visibleFrom && to == visibleTo) return
+        visibleFrom = from
+        visibleTo = to
+        hasVisibleRange = true
+        val length = editor?.text?.length ?: return
+        if (length > AUTO_FULL_STYLE_LIMIT) refreshAutoStyleWindow()
+    }
+
+    /**
+     * 只给视口附近的段落上色，窗口前后各多铺一屏，滚动时不至于看到没颜色的地带。
+     * 短章直接退化成一整篇，和 refreshAutoStyleAll 是同一条路径。
+     */
+    internal fun refreshAutoStyleWindow() {
+        val view = editor ?: return
+        val editable = view.text ?: return
+        if (editable.isEmpty()) return
+        val length = editable.length
+        if (length <= AUTO_FULL_STYLE_LIMIT) {
+            refreshAutoStyleAll()
+            return
+        }
+        // 视口仍落在已铺好的窗口里就直接走开：每键都会被 update 兜底调到这里，
+        // 不能每次都把段落扫一遍去算窗口边界
+        if (hasVisibleRange && styledWindowFrom >= 0 && length == styledWindowLength &&
+            visibleFrom >= styledWindowFrom && visibleTo <= styledWindowTo
+        ) {
+            autoStyleSeeded = true
+            return
+        }
+        val anchorFrom: Int
+        val anchorTo: Int
+        if (hasVisibleRange) {
+            anchorFrom = visibleFrom
+            anchorTo = visibleTo
+        } else {
+            // 布局还没好（刚进章节/刚粘贴）：先按光标那一段铺，等 onLayout 回调再补首屏
+            val caret = selectionStart.coerceIn(0, length)
+            anchorFrom = caret
+            anchorTo = caret
+        }
+        val from = windowStart(editable, anchorFrom)
+        val to = windowEnd(editable, anchorTo)
+        if (from == styledWindowFrom && to == styledWindowTo && length == styledWindowLength) {
+            autoStyleSeeded = true
+            return
+        }
+        clearAutoSpans(editable, from, to)
+        styleParagraphsIn(editable, from, to)
+        // 已经滑出视口的旧 span 全部丢掉，否则一路滚下去 Editable 里会堆上万条 span
+        clearAutoSpans(editable, 0, from)
+        clearAutoSpans(editable, to, length)
+        styledWindowFrom = from
+        styledWindowTo = to
+        styledWindowLength = length
+        // 窗口铺完就算"这一版正文已经着过色"，别让 update 兜底每帧再重铺一遍
+        autoStyleSeeded = true
+    }
+
+    private fun windowStart(text: CharSequence, offset: Int): Int {
+        val raw = (offset.coerceIn(0, text.length) - AUTO_WINDOW_MARGIN).coerceAtLeast(0)
+        return if (raw == 0) 0 else paragraphStart(text, raw)
+    }
+
+    private fun windowEnd(text: CharSequence, offset: Int): Int {
+        val raw = (offset.coerceIn(0, text.length) + AUTO_WINDOW_MARGIN).coerceAtMost(text.length)
+        return paragraphEnd(text, raw)
+    }
+
+    private fun resetStyleWindow() {
+        styledWindowFrom = -1
+        styledWindowTo = -1
+        styledWindowLength = -1
     }
 
     private fun clearAutoSpans(editable: Editable, start: Int, end: Int) {
@@ -511,6 +608,7 @@ class ChapterEditorHandle {
         suppressReport = true
         editable.replace(0, editable.length, target)
         autoStyleSeeded = false
+        hasVisibleRange = false
         view.setSelection(caret.coerceIn(0, editable.length))
         previousText = target
         text = target
@@ -726,8 +824,12 @@ class ChapterEditorHandle {
     }
 
     internal companion object {
-        // 单次编辑跨度超过这个量级就当整篇被换过，重新铺满全章高亮
-        const val AUTO_SEED_RESYNC_DELTA = 4_000
+        // 正文不超过这个长度时整章铺满着色：几百段、几千次 setSpan 还在可接受范围，
+        // 好处是无论从哪条路径进来，整篇都一定有颜色。
+        const val AUTO_FULL_STYLE_LIMIT = 4_000
+
+        // 长章节的着色窗口比视口前后各多铺这么多字符，约一屏有余，滚动时不留空白地带
+        const val AUTO_WINDOW_MARGIN = 1_200
 
         private const val MAX_INSERTED_LENGTH = 64
     }

@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import java.io.File
 
 /**
  * 章节正文编辑区：AndroidView 包一个原生 EditText。
@@ -93,7 +94,10 @@ internal fun NativeBodyEditor(
                     rules = { currentRules },
                     refreshStyle = { view, changeStart ->
                         handle.syncFromEditor()
-                        handle.refreshAutoStyleAround(view.selectionStart.takeIf { it >= 0 } ?: changeStart)
+                        // 着色只是视觉层：它抛异常绝不能带走输入事务，否则整屏直接闪退
+                        safelyStyle(view) {
+                            handle.refreshAutoStyleAround(view.selectionStart.takeIf { it >= 0 } ?: changeStart)
+                        }
                         view.invalidate()
                     },
                 )
@@ -103,6 +107,8 @@ internal fun NativeBodyEditor(
                 }
                 onScroll = { scrollY, maxScroll -> currentOnScrollChanged(scrollY, maxScroll) }
                 onLayoutChanged = { currentOnContentHeightChanged() }
+                // 视口变了就补一次高亮窗口：长章节只给看得见的地方上色
+                onVisibleRange = { from, to -> handle.onVisibleRangeChanged(from, to) }
                 post {
                     setSelection((text?.length ?: 0))
                     requestFocus()
@@ -122,16 +128,18 @@ internal fun NativeBodyEditor(
             // 自动层只在参数真的变了时重建：输入路径上已经由 TextWatcher 重建过一次
             if (view.styleKey != styleKey) {
                 view.styleKey = styleKey
-                handle.setAutoStyleParams(
-                    leadEnabled = styleKey.leadEnabled,
-                    leadScale = styleKey.leadScale,
-                    groups = styleKey.groups,
-                )
+                safelyStyle(view) {
+                    handle.setAutoStyleParams(
+                        leadEnabled = styleKey.leadEnabled,
+                        leadScale = styleKey.leadScale,
+                        groups = styleKey.groups,
+                    )
+                }
                 view.invalidate()
             }
-            // 词库/正文到位顺序不确定，没铺满就先整篇着色一次
+            // 词库/正文到位顺序不确定，没铺满就先补一次（长章节这里只会补视口窗口）
             if (!editable.isEmpty() && handle.needsAutoStyleSeed()) {
-                handle.refreshAutoStyleAll()
+                safelyStyle(view) { handle.refreshAutoStyleWindow() }
             }
             if (editable.isEmpty()) {
                 // 空章节一进来就补段首缩进，保证起笔不是顶格
@@ -159,7 +167,12 @@ internal class ChapterEditText(context: Context) : EditText(context) {
     var selectionListener: (() -> Unit)? = null
     var onScroll: ((scrollY: Int, maxScroll: Int) -> Unit)? = null
     var onLayoutChanged: (() -> Unit)? = null
+    var onVisibleRange: ((from: Int, to: Int) -> Unit)? = null
     var styleKey: StyleKey? = null
+
+    // 滚动/布局回调都在绘制流程里，直接改 span 会撞上正在进行的排版；
+    // 统一 post 到下一帧执行，并用开关合并连续滚动产生的重复请求
+    private var visiblePending = false
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
@@ -169,21 +182,57 @@ internal class ChapterEditText(context: Context) : EditText(context) {
     override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
         super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
         onScroll?.invoke(vert, computeMaxScroll())
+        scheduleVisibleRange()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         onLayoutChanged?.invoke()
+        scheduleVisibleRange()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         if (changed) onLayoutChanged?.invoke()
+        scheduleVisibleRange()
+    }
+
+    private fun scheduleVisibleRange() {
+        if (onVisibleRange == null || visiblePending) return
+        visiblePending = true
+        post {
+            visiblePending = false
+            notifyVisibleRange()
+        }
+    }
+
+    private fun notifyVisibleRange() {
+        val l = layout ?: return
+        if (l.lineCount <= 0 || width <= 0) return
+        val top = scrollY.coerceAtLeast(0)
+        val bottom = (scrollY + height).coerceAtLeast(top)
+        val first = l.getLineForVertical(top).coerceIn(0, l.lineCount - 1)
+        val last = l.getLineForVertical(bottom).coerceIn(first, l.lineCount - 1)
+        onVisibleRange?.invoke(l.getLineStart(first), l.getLineEnd(last))
     }
 
     fun computeMaxScroll(): Int {
         val l = layout ?: return 0
         return (l.height + paddingTop + paddingBottom - height).coerceAtLeast(0)
+    }
+
+    // 同类失败只落一次盘：真出问题时第一次的堆栈就够用，反复写盘反而拖慢输入
+    private var styleFailureLogged = false
+
+    fun reportStyleFailure(error: Throwable) {
+        if (styleFailureLogged) return
+        styleFailureLogged = true
+        runCatching {
+            val dir = context.getExternalFilesDir(null) ?: context.filesDir
+            File(dir, "style_error.log").appendText(
+                "=== ${System.currentTimeMillis()} ===\n${error.stackTraceToString()}\n",
+            )
+        }
     }
 }
 
@@ -331,4 +380,17 @@ private fun EditText.setupWatcher(
 
 private class HandlerFlag {
     var busy: Boolean = false
+}
+
+/**
+ * 着色是视觉层，任何失败都只该表现为"这一段没颜色"，不该让 TextView 的输入事务抛出去。
+ * 以前长章节一进来主线程被几千次 setSpan 拖住，最终就是书架里点章节直接闪退。
+ * 失败堆栈落盘一份，方便下次出问题直接定位，而不是只能靠现象猜。
+ */
+private fun safelyStyle(view: EditText, block: () -> Unit) {
+    try {
+        block()
+    } catch (t: Throwable) {
+        runCatching { (view as? ChapterEditText)?.reportStyleFailure(t) }
+    }
 }
