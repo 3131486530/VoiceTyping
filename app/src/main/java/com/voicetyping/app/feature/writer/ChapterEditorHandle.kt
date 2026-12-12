@@ -90,6 +90,8 @@ class ChapterEditorHandle {
     internal fun attach(view: EditText) {
         editor = view
         attached = true
+        // 新挂上的 EditText 里没有任何自动层 span，必须重新铺一次全章
+        autoStyleSeeded = false
         val body = view.text?.toString().orEmpty()
         text = body
         previousText = body
