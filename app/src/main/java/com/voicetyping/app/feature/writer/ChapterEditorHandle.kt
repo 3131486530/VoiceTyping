@@ -87,11 +87,6 @@ class ChapterEditorHandle {
     private var autoStyleSeeded = false
     private var autoStyleSeedLength = 0
 
-    private companion object {
-        // 单次编辑跨度超过这个量级就当整篇被换过，重新铺满全章高亮
-        const val AUTO_SEED_RESYNC_DELTA = 4_000
-    }
-
     internal fun attach(view: EditText) {
         editor = view
         attached = true
@@ -729,6 +724,9 @@ class ChapterEditorHandle {
     }
 
     internal companion object {
+        // 单次编辑跨度超过这个量级就当整篇被换过，重新铺满全章高亮
+        const val AUTO_SEED_RESYNC_DELTA = 4_000
+
         private const val MAX_INSERTED_LENGTH = 64
     }
 }
