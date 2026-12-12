@@ -1342,27 +1342,17 @@ private fun ChapterEditor(
                             )
                     ) {
                         val view = handle.editor ?: return@Canvas
-                        val bodyLayout = view.layout ?: return@Canvas
                         val body = handle.text
                         if (body.isEmpty()) return@Canvas
-                        val maxIndex = body.length - 1
                         val cursor = handle.selectionStart.coerceIn(0, body.length)
                         val breakBefore = if (cursor == 0) -1 else body.lastIndexOf('\n', cursor - 1)
                         val paragraphStart = breakBefore + 1
                         val breakAfter = body.indexOf('\n', cursor)
                         val paragraphEnd = if (breakAfter < 0) body.length else breakAfter
-                        val firstLine = bodyLayout.getLineForOffset(
-                            paragraphStart.coerceIn(0, maxIndex),
-                        )
-                        val lastLine = bodyLayout.getLineForOffset(
-                            (paragraphEnd - 1).coerceIn(0, maxIndex),
-                        )
-                        val clearTop = (
-                            bodyLayout.getLineTop(firstLine) + view.paddingTop - scrollY
-                            ).toFloat()
-                        val clearBottom = (
-                            bodyLayout.getLineBottom(lastLine) + view.paddingTop - scrollY
-                            ).toFloat()
+                        val bounds = view.paragraphBoundsInView(paragraphStart, paragraphEnd)
+                            ?: return@Canvas
+                        val clearTop = bounds.top
+                        val clearBottom = bounds.bottom
                         if (clearTop > 0f) {
                             drawRect(
                                 color = maskColor,

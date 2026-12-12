@@ -1,61 +1,44 @@
 package com.voicetyping.app.feature.writer
 
 import android.graphics.RectF
-import android.graphics.Typeface
-import android.text.Editable
-import android.text.Layout
-import android.text.Spanned
-import android.text.TextPaint
-import android.text.style.AlignmentSpan
-import android.text.style.CharacterStyle
-import android.text.style.MetricAffectingSpan
-import android.widget.EditText
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import com.voicetyping.app.data.RichBody
 import com.voicetyping.app.data.RichParagraph
 import com.voicetyping.app.data.RichSpan
 import com.voicetyping.app.feature.richtext.FIRST_LINE_INDENT
-import com.voicetyping.app.feature.richtext.stripFirstLineIndent
-import com.voicetyping.app.feature.richtext.withFirstLineIndent
-import com.voicetyping.app.feature.richtext.leadOffsetsOf
+import com.voicetyping.app.feature.writer.virtual.LineVirtualEditorView
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 章节编辑器句柄：持有原生 EditText，向上提供正文、选区、用户样式读写能力。
+ * 章节编辑器句柄：向上提供正文、选区、用户样式读写能力，向下挂在行虚拟化内核上。
  *
- * 换成原生 EditText 的原因：Compose 的 BasicTextField 只有一个 MultiParagraph，
- * 正文一变就整篇重排；原生 EditText 底下的 DynamicLayout 是增量重排，
- * 改一个字只重排受影响的段，长章节连续输入才跟得上手。
+ * 内核（[LineVirtualEditorView]）按段落切行、只排可见行，单次输入的成本与章节长度无关；
+ * 本类只做三件事：把内核状态翻译成 Compose 可读的快照、维护字数与落盘用的富文本、
+ * 以及输入增强（智能回车、自动替换、段首缩进）。
  *
- * 样式分两层，和原来的模型保持一致：
- * - 用户层（UserRichSpan）：用户点的加粗/斜体/颜色等，随正文一起落盘，编辑时由 Spannable
- *   自己跟着文本移动，不需要每次重算；
- * - 自动层（AutoLeadSpan / AutoTintSpan）：段首放大与高亮色块，只影响显示，不落盘，
- *   每次正文变化整体重建。
+ * 样式分两层，语义和以前一致：
+ * - 用户层（[RichSpan] / [RichParagraph]）：用户主动点的加粗/颜色/对齐，随正文落盘，
+ *   偏移由内核在每次编辑时跟着正文一起修正，不需要重建整章；
+ * - 自动层（句首放大、对话高亮）：只影响显示，落盘里没有它们，退格也删不掉。
  */
 class ChapterEditorHandle {
-    internal var editor: EditText? = null
+    internal var editor: LineVirtualEditorView? = null
         private set
 
-    /** 原生编辑器是否已挂上。Compose 侧要等它为 true 再回灌正文，否则整章恢复会落空。 */
+    /** 内核是否已挂上。Compose 侧要等它为 true 再回灌正文，否则整章恢复会落空。 */
     var attached by mutableStateOf(false)
         private set
 
     /**
-     * 正文快照：普通字段，不做 Compose 快照。
-     *
-     * 连续输入时每个字都会刷新它，若它是 Compose state，读它的写作页每键整体重组一次，
-     * 长章节下就是"每打一个字顿一下"。所以 Compose 侧请读 [composeText]，
-     * 由 [commitSnapshot] 在停手后统一提交一次；落盘、整理等非 UI 逻辑读本字段，永远最新。
+     * 正文快照：读内核里那份缓存，编辑后失效、下次读取时重建。
+     * Compose 侧请读 [composeText]，由 [commitSnapshot] 在停手后统一提交，避免每键整体重组。
      */
-    var text: String = ""
-        private set
+    val text: String
+        get() = editor?.model?.text ?: ""
 
     /** 供 Compose 读取的正文快照：只在输入停顿（约 150ms）后随 [commitSnapshot] 更新。 */
     var composeText by mutableStateOf("")
@@ -77,89 +60,94 @@ class ChapterEditorHandle {
     val selectionMax: Int
         get() = max(selectionStart, selectionEnd)
 
-    /** 正文变更时置 true，外部改写后由调用方消费掉，避免把外部改写当成用户输入再回报一次。 */
     internal var suppressReport = false
 
     internal var previousText: String = ""
 
-    /** 全章非空白字数：由 TextWatcher 拿到的局部差异加减维护，不再每键重数整章。同样不做 Compose 快照。 */
+    /** 全章非空白字数：输入路径上靠局部差异加减，只有输入增强改过正文时才整篇重算。 */
     var wordCount: Int = 0
         private set
 
-    /** 供 Compose 读取的字数快照，随 [commitSnapshot] 更新。 */
     var composeWordCount by mutableIntStateOf(0)
         private set
 
-    // ---- 自动排版层参数：段首放大与高亮词库，只在设置/词库变化时整体重建一次 ----
+    // ---- 内核回调，供 Compose 侧挂载 ----
+    internal var onScroll: ((scrollY: Int, maxScroll: Int) -> Unit)? = null
+    internal var onContentHeight: (() -> Unit)? = null
+    internal var onText: ((String) -> Unit)? = null
+    internal var onSelection: (() -> Unit)? = null
+
+    // ---- 自动排版层参数：段首放大与高亮词库 ----
     private var autoLeadEnabled = false
     private var autoLeadScale = 1f
     private var autoGroups: List<HighlightGroup> = emptyList()
-    private var autoCrossParagraph = false
 
-    // 段级增量的前提是整章已经着色过一次。任何整篇替换都会把已铺好的 span 冲掉，
-    // 这里用 seeded 记账，未铺满时先补一次全篇重建，避免退化成“只有光标那一段有高亮”。
-    private var autoStyleSeeded = false
+    // ---- 输入增强参数：符号对、自动替换规则、段首缩进开关 ----
+    internal var pairSymbols: List<PunctuationSymbol> = emptyList()
+    internal var pairJumpEnabled = false
+    internal var firstLineIndentEnabled = false
+    internal var autoReplaceRules: List<TextReplacementRule> = emptyList()
 
-    // 长章节不做整章铺满：只维护"视口窗口"这一块 span。万字章节一次铺几千个 span
-    // 会把主线程按住好几秒，点开章节就是黑屏卡死再被系统杀掉。改成滚到哪铺到哪，
-    // 屏幕里的内容永远有色，span 总数也跟章节长度脱钩。
-    private var visibleFrom = 0
-    private var visibleTo = 0
-    private var hasVisibleRange = false
-    private var styledWindowFrom = -1
-    private var styledWindowTo = -1
-    private var styledWindowLength = -1
+    /** 输入增强过程中会再改一次正文，用它挡住回调递归。 */
+    private var enhancing = false
 
-    internal fun attach(view: EditText) {
+    internal fun attach(view: LineVirtualEditorView) {
         editor = view
         attached = true
-        // 新挂上的 EditText 里没有任何自动层 span，必须重新铺一次全章
-        autoStyleSeeded = false
-        hasVisibleRange = false
-        val body = view.text?.toString().orEmpty()
-        text = body
+        view.onSelectionChanged = {
+            syncSelection()
+            updateComposing()
+            onSelection?.invoke()
+        }
+        view.onTextChanged = { start, removedLength, insertedLength, removedText, insertedText ->
+            onUserTextChanged(start, removedLength, insertedLength, removedText, insertedText)
+        }
+        view.onScrollChanged = { scrollY, maxScroll -> onScroll?.invoke(scrollY, maxScroll) }
+        view.onContentHeightChanged = { onContentHeight?.invoke() }
+        view.setAutoStyleParams(autoLeadEnabled, autoLeadScale, autoGroups)
+        val body = view.model.text
         previousText = body
         resetWordCount(body)
-        selectionStart = view.selectionStart.coerceAtLeast(0)
-        selectionEnd = view.selectionEnd.coerceAtLeast(0)
+        selectionStart = view.caret
+        selectionEnd = view.caret
         composing = false
     }
 
-    internal fun detach(view: EditText) {
+    internal fun detach(view: LineVirtualEditorView) {
         if (editor === view) {
+            view.onTextChanged = null
+            view.onSelectionChanged = null
+            view.onScrollChanged = null
+            view.onContentHeightChanged = null
             editor = null
             attached = false
         }
     }
 
-    /** 由 TextWatcher 调用：把编辑器当前状态同步到 Compose 可读的快照上。 */
+    /** 内核状态已自带快照，这里只负责同步选区。 */
     internal fun syncFromEditor() {
-        val view = editor ?: return
-        val body = view.text?.toString().orEmpty()
-        // 普通字段，赋值不再触发 Compose 重组；比较省掉也没意义，直接覆盖
-        text = body
-        val start = view.selectionStart
-        val end = view.selectionEnd
-        if (start >= 0 && start != selectionStart) selectionStart = start
-        if (end >= 0 && end != selectionEnd) selectionEnd = end
+        syncSelection()
     }
 
-    /**
-     * 把输入期维护的正文/字数快照提交给 Compose。
-     *
-     * 只在输入停顿、切章、外部改写等时机调用，避免每键都触发写作页重组。
-     */
     internal fun commitSnapshot() {
-        if (composeText != text) composeText = text
+        val body = text
+        if (composeText != body) composeText = body
         if (composeWordCount != wordCount) composeWordCount = wordCount
+        updateComposing()
     }
 
     internal fun syncSelection() {
         val view = editor ?: return
-        val start = view.selectionStart
-        val end = view.selectionEnd
-        if (start >= 0) selectionStart = start
-        if (end >= 0) selectionEnd = end
+        val start = view.caret
+        val end = view.selectionAnchor
+        if (start != selectionStart) selectionStart = start
+        if (end != selectionEnd) selectionEnd = end
+    }
+
+    private fun updateComposing() {
+        val view = editor ?: return
+        val value = view.isComposing
+        if (composing != value) composing = value
     }
 
     internal fun setComposing(value: Boolean) {
@@ -170,27 +158,20 @@ class ChapterEditorHandle {
 
     fun setSelection(start: Int, end: Int = start) {
         val view = editor ?: return
-        val length = view.text?.length ?: 0
-        val s = start.coerceIn(0, length)
-        val e = end.coerceIn(0, length)
-        view.setSelection(min(s, e), max(s, e))
+        view.selectRange(start, end)
         syncSelection()
     }
 
     /** 整篇替换，光标落到指定位置。整理段落、切章恢复都走这里。 */
     fun replaceAll(raw: String, caret: Int = raw.length) {
         val view = editor ?: return
-        val editable = view.text ?: return
         suppressReport = true
-        editable.replace(0, editable.length, raw)
-        autoStyleSeeded = false
-        hasVisibleRange = false
-        clearUserSpans(editable)
-        view.setSelection(caret.coerceIn(0, editable.length))
+        view.setText(raw)
+        view.model.clearUserStyles()
+        view.setSelectionTo(caret.coerceIn(0, raw.length))
+        view.refreshLayout()
         previousText = raw
-        text = raw
         resetWordCount(raw)
-        refreshAutoStyleAll()
         syncSelection()
         suppressReport = false
     }
@@ -198,105 +179,72 @@ class ChapterEditorHandle {
     /** 在光标处插入文本，[caretOffset] 是插入后光标相对插入起点的位置。 */
     fun insertAtCursor(raw: String, caretOffset: Int = raw.length) {
         val view = editor ?: return
-        val editable = view.text ?: return
-        var s = view.selectionStart
-        var e = view.selectionEnd
-        if (s < 0 || e < 0) return
-        if (s > e) {
-            val tmp = s
-            s = e
-            e = tmp
+        if (hasSelection) {
+            view.replaceRange(selectionMin, selectionMax, raw, selectionMin + caretOffset)
+        } else {
+            view.replaceRange(view.caret, view.caret, raw, view.caret + caretOffset)
         }
-        val start = s.coerceIn(0, editable.length)
-        val end = e.coerceIn(start, editable.length)
-        editable.replace(start, end, raw)
-        view.setSelection((start + caretOffset).coerceIn(start, start + raw.length))
+        resetWordCount(view.model.text)
         syncSelection()
     }
 
     fun replaceRange(start: Int, end: Int, raw: String, caret: Int = start + raw.length) {
         val view = editor ?: return
-        val editable = view.text ?: return
-        val s = start.coerceIn(0, editable.length)
-        val t = end.coerceIn(s, editable.length)
-        editable.replace(s, t, raw)
-        view.setSelection(caret.coerceIn(0, editable.length))
+        view.replaceRange(start, end, raw, caret)
+        resetWordCount(view.model.text)
         syncSelection()
     }
 
     fun selectedText(): String {
         val view = editor ?: return ""
-        val editable = view.text ?: return ""
-        val s = selectionMin.coerceIn(0, editable.length)
-        val t = selectionMax.coerceIn(s, editable.length)
-        return editable.subSequence(s, t).toString()
+        if (!hasSelection) return ""
+        return view.model.substring(selectionMin, selectionMax)
     }
 
     // ---- 富文本读写 ----
 
     fun restoreRichBody(body: RichBody, baseFontSizeSp: Float) {
         val view = editor ?: return
-        val editable = view.text ?: return
         val safe = body.sanitize()
         suppressReport = true
-        editable.replace(0, editable.length, safe.text)
-        autoStyleSeeded = false
-        hasVisibleRange = false
-        clearUserSpans(editable)
-        val length = editable.length
+        view.setText(safe.text)
+        val model = view.model
+        model.spans.clear()
+        model.paragraphs.clear()
+        val length = model.length
         for (span in safe.spans) {
             if (span.start < 0 || span.end > length || span.end <= span.start) continue
-            editable.setSpan(
-                UserRichSpan(span.copy(start = span.start, end = span.end)),
-                span.start,
-                span.end,
-                Spanned.SPAN_EXCLUSIVE_INCLUSIVE,
-            )
+            model.spans.add(span)
         }
         for (paragraph in safe.paragraphs) {
             if (paragraph.start < 0 || paragraph.end > length || paragraph.end <= paragraph.start) continue
-            editable.setSpan(
-                AlignmentSpan.Standard(alignmentOf(paragraph.align)),
-                paragraph.start,
-                paragraph.end,
-                Spanned.SPAN_EXCLUSIVE_INCLUSIVE,
-            )
+            model.paragraphs.add(paragraph)
         }
-        view.setSelection(length)
+        view.setSelectionTo(length)
+        view.refreshLayout()
         previousText = safe.text
         resetWordCount(safe.text)
-        refreshAutoStyleAll()
-        text = safe.text
         selectionStart = length
         selectionEnd = length
-        view.invalidate()
         suppressReport = false
     }
 
     fun collectRichBody(baseFontSizeSp: Float): RichBody {
-        val view = editor
-        val editable = view?.text ?: return RichBody(text)
-        val value = editable.toString()
+        val view = editor ?: return RichBody(text)
+        val model = view.model
+        val value = model.text
         if (value.isEmpty()) return RichBody("")
-        val length = editable.length
-        val spans = editable.getSpans(0, length, UserRichSpan::class.java).mapNotNull { span ->
-            val start = editable.getSpanStart(span)
-            val end = editable.getSpanEnd(span)
-            if (start < 0 || end > length || end <= start) {
-                null
-            } else {
-                span.rich.copy(start = start, end = end)
-            }
+        val length = model.length
+        val spans = model.spans.mapNotNull { span ->
+            if (span.start < 0 || span.end > length || span.end <= span.start) null else span
         }.filter {
             it.bold || it.italic || it.underline || it.strike || it.colorArgb != 0 || it.sizeScale != 1f
         }
-        val paragraphs = editable.getSpans(0, length, AlignmentSpan::class.java).mapNotNull { span ->
-            val start = editable.getSpanStart(span)
-            val end = editable.getSpanEnd(span)
-            if (start < 0 || end > length || end <= start) {
+        val paragraphs = model.paragraphs.mapNotNull { paragraph ->
+            if (paragraph.start < 0 || paragraph.end > length || paragraph.end <= paragraph.start) {
                 null
             } else {
-                RichParagraph(start = start, end = end, align = alignNameOf(span.alignment))
+                paragraph
             }
         }
         return RichBody(value, spans, paragraphs).sanitize()
@@ -304,16 +252,13 @@ class ChapterEditorHandle {
 
     fun currentSelectionSpan(baseFontSizeSp: Float): RichSpan {
         val view = editor ?: return RichSpan(0, 0)
-        val editable = view.text ?: return RichSpan(0, 0)
         if (!hasSelection) return RichSpan(0, 0)
-        val s = selectionMin.coerceIn(0, editable.length)
-        val t = selectionMax.coerceIn(s, editable.length)
+        val s = selectionMin.coerceIn(0, view.model.length)
+        val t = selectionMax.coerceIn(s, view.model.length)
         if (t <= s) return RichSpan(0, 0)
-        val found = editable.getSpans(s, t, UserRichSpan::class.java)
-            .sortedBy { editable.getSpanStart(it) }
         var acc = RichSpan(0, 0)
-        for (span in found) {
-            acc = acc.mergeWith(span.rich)
+        for (span in view.model.spansIn(s, t).sortedBy { it.start }) {
+            acc = acc.mergeWith(span)
         }
         return acc
     }
@@ -324,54 +269,36 @@ class ChapterEditorHandle {
      */
     fun applySelectionSpan(baseFontSizeSp: Float, transform: (RichSpan) -> RichSpan) {
         val view = editor ?: return
-        val editable = view.text ?: return
         if (!hasSelection) return
-        val s = selectionMin.coerceIn(0, editable.length)
-        val t = selectionMax.coerceIn(s, editable.length)
+        val model = view.model
+        val s = selectionMin.coerceIn(0, model.length)
+        val t = selectionMax.coerceIn(s, model.length)
         if (t <= s) return
         val next = transform(currentSelectionSpan(baseFontSizeSp))
-        editable.getSpans(s, t, UserRichSpan::class.java).forEach { editable.removeSpan(it) }
+        model.spans.removeAll { it.end > s && it.start < t }
         val hasAny = next.bold || next.italic || next.underline || next.strike ||
             next.colorArgb != 0 || next.sizeScale != 1f
         if (hasAny) {
-            editable.setSpan(
-                UserRichSpan(next.copy(start = s, end = t)),
-                s,
-                t,
-                Spanned.SPAN_EXCLUSIVE_INCLUSIVE,
-            )
+            model.spans.add(next.copy(start = s, end = t))
+            model.spans.sortBy { it.start }
         }
-        previousText = editable.toString()
-        text = previousText
-        view.invalidate()
+        view.refreshLayout()
     }
 
     fun clearSelectionStyles() {
         val view = editor ?: return
-        val editable = view.text ?: return
         if (!hasSelection) return
-        val s = selectionMin.coerceIn(0, editable.length)
-        val t = selectionMax.coerceIn(s, editable.length)
+        val model = view.model
+        val s = selectionMin.coerceIn(0, model.length)
+        val t = selectionMax.coerceIn(s, model.length)
         if (t <= s) return
-        editable.getSpans(s, t, UserRichSpan::class.java).forEach { editable.removeSpan(it) }
-        editable.getSpans(s, t, AlignmentSpan::class.java).forEach { editable.removeSpan(it) }
-        view.invalidate()
+        model.spans.removeAll { it.end > s && it.start < t }
+        model.paragraphs.removeAll { it.end > s && it.start < t }
+        view.refreshLayout()
     }
 
-    private fun clearUserSpans(editable: Editable) {
-        if (editable.isEmpty()) return
-        editable.getSpans(0, editable.length, UserRichSpan::class.java)
-            .forEach { editable.removeSpan(it) }
-        editable.getSpans(0, editable.length, AlignmentSpan::class.java)
-            .forEach { editable.removeSpan(it) }
-    }
+    // ---- 自动排版层：内核按行实时着色，这里只负责把参数递下去 ----
 
-    // ---- 自动排版层（只影响显示） ----
-
-    /**
-     * 自动层参数（句首放大开关/倍率、高亮词库）变化：整体重建一次。
-     * 只发生在改设置、换词库、切章这类低频动作上，不在输入路径里。
-     */
     internal fun setAutoStyleParams(
         leadEnabled: Boolean,
         leadScale: Float,
@@ -380,223 +307,36 @@ class ChapterEditorHandle {
         val changed = autoLeadEnabled != leadEnabled ||
             autoLeadScale != leadScale ||
             autoGroups != groups
-        if (!changed) {
-            // 参数没变，但整章可能还没着色过（词库比正文晚到、整篇替换后失种），补一次
-            if (!autoStyleSeeded) refreshAutoStyleAll()
-            return false
-        }
+        if (!changed) return false
         autoLeadEnabled = leadEnabled
         autoLeadScale = leadScale
         autoGroups = groups
-        // 词条里带换行时会跨段匹配，段级增量算不准，这种词库退化成整体重建
-        autoCrossParagraph = groups.any { group ->
-            group.items.any { it.keyword.contains('\n') }
-        }
-        // 词库或配色换了，段落缓存里的旧结果一律作废：否则新词条要等那段文字被改动
-        // 才显色，看上去就是"有的段落怎么都不亮"
         HighlightMatcher.clearParagraphCache()
-        resetStyleWindow()
-        refreshAutoStyleAll()
+        editor?.setAutoStyleParams(leadEnabled, leadScale, groups)
         return true
     }
 
-    /** 整章重建自动层：初次挂载、切章、改设置、换词库时用。 */
-    internal fun needsAutoStyleSeed(): Boolean = !autoStyleSeeded
+    internal fun needsAutoStyleSeed(): Boolean = false
 
     internal fun refreshAutoStyleAll() {
-        val view = editor ?: return
-        val editable = view.text ?: return
-        if (editable.isEmpty()) return
-        val length = editable.length
-        autoStyleSeeded = false
-        clearAutoSpans(editable, 0, length)
-        if (length > AUTO_FULL_STYLE_LIMIT) {
-            // 长章：整篇铺满是主线程几千次 setSpan，进章节就卡死。这里只铺视口窗口，
-            // 剩下的交给滚动回调按屏补。
-            resetStyleWindow()
-            refreshAutoStyleWindow()
-            return
-        }
-        styleParagraphsIn(editable, 0, length)
-        autoStyleSeeded = true
-        styledWindowFrom = 0
-        styledWindowTo = length
-        styledWindowLength = length
+        HighlightMatcher.clearParagraphCache()
+        editor?.setAutoStyleParams(autoLeadEnabled, autoLeadScale, autoGroups)
+        editor?.refreshLayout()
     }
 
-    /** 把 [from, to) 按段落切开逐段着色，段落之间互不影响。 */
-    private fun styleParagraphsIn(editable: Editable, from: Int, to: Int) {
-        if (to <= from) return
-        var start = from
-        while (start <= to) {
-            val end = paragraphEnd(editable, start)
-            applyAutoStyleIn(editable, start, min(end, to))
-            if (end >= to) break
-            start = end + 1
-        }
-    }
-
-    /**
-     * 只重建改动附近那几段的自动层 —— 输入路径上走的就是这里。
-     *
-     * 一个字符的改动只可能影响所在段落（插入/删除换行时波及相邻两段），
-     * 所以成本是一段的长度，和整章是一万字还是一百万字无关。
-     * 之前是每键把全篇 span 拆掉重建，段落越多越慢，长章节里那种"顿"就出在这。
-     */
     internal fun refreshAutoStyleAround(anchor: Int) {
-        val view = editor ?: return
-        val editable = view.text ?: return
-        if (editable.isEmpty()) return
-        val length = editable.length
-        if (autoCrossParagraph || length <= AUTO_FULL_STYLE_LIMIT) {
-            // 短章每键整章重铺：成本就是段落数（几百次 setSpan），换来的是"整篇一定有色"，
-            // 不再依赖任何"铺过没铺过"的记账，少一条状态就少一处"只有光标段有色"的坑。
-            refreshAutoStyleAll()
-            return
-        }
-        // 长章：改动那一小段立刻重建，其余靠视口窗口，单键成本与章节长度无关
-        val at = anchor.coerceIn(0, length)
-        val head = if (at == 0) 0 else paragraphStart(editable, at - 1)
-        val from = if (head > 0) paragraphStart(editable, head - 1) else 0
-        val tail = paragraphEnd(editable, at)
-        val to = if (tail < length) paragraphEnd(editable, tail + 1) else length
-        clearAutoSpans(editable, from, to)
-        styleParagraphsIn(editable, from, to)
-        if (styledWindowFrom < 0 || styledWindowLength != length ||
-            at < styledWindowFrom || at > styledWindowTo
-        ) {
-            refreshAutoStyleWindow()
-        }
+        // 内核只重排被改到的那一行，这里不需要做任何窗口记账
     }
 
-    /** 视图滚动/布局后由 ChapterEditText 回调：视口变了就补一次着色窗口。 */
     internal fun onVisibleRangeChanged(from: Int, to: Int) {
-        if (to <= from) return
-        if (hasVisibleRange && from == visibleFrom && to == visibleTo) return
-        visibleFrom = from
-        visibleTo = to
-        hasVisibleRange = true
-        val length = editor?.text?.length ?: return
-        if (length > AUTO_FULL_STYLE_LIMIT) refreshAutoStyleWindow()
+        // 内核按视口现排现画，滚动不再需要补着色窗口
     }
 
-    /**
-     * 只给视口附近的段落上色，窗口前后各多铺一屏，滚动时不至于看到没颜色的地带。
-     * 短章直接退化成一整篇，和 refreshAutoStyleAll 是同一条路径。
-     */
     internal fun refreshAutoStyleWindow() {
-        val view = editor ?: return
-        val editable = view.text ?: return
-        if (editable.isEmpty()) return
-        val length = editable.length
-        if (length <= AUTO_FULL_STYLE_LIMIT) {
-            refreshAutoStyleAll()
-            return
-        }
-        // 视口仍落在已铺好的窗口里就直接走开：每键都会被 update 兜底调到这里，
-        // 不能每次都把段落扫一遍去算窗口边界
-        if (hasVisibleRange && styledWindowFrom >= 0 && length == styledWindowLength &&
-            visibleFrom >= styledWindowFrom && visibleTo <= styledWindowTo
-        ) {
-            autoStyleSeeded = true
-            return
-        }
-        val anchorFrom: Int
-        val anchorTo: Int
-        if (hasVisibleRange) {
-            anchorFrom = visibleFrom
-            anchorTo = visibleTo
-        } else {
-            // 布局还没好（刚进章节/刚粘贴）：先按光标那一段铺，等 onLayout 回调再补首屏
-            val caret = selectionStart.coerceIn(0, length)
-            anchorFrom = caret
-            anchorTo = caret
-        }
-        val from = windowStart(editable, anchorFrom)
-        val to = windowEnd(editable, anchorTo)
-        if (from == styledWindowFrom && to == styledWindowTo && length == styledWindowLength) {
-            autoStyleSeeded = true
-            return
-        }
-        clearAutoSpans(editable, from, to)
-        styleParagraphsIn(editable, from, to)
-        // 已经滑出视口的旧 span 全部丢掉，否则一路滚下去 Editable 里会堆上万条 span
-        clearAutoSpans(editable, 0, from)
-        clearAutoSpans(editable, to, length)
-        styledWindowFrom = from
-        styledWindowTo = to
-        styledWindowLength = length
-        // 窗口铺完就算"这一版正文已经着过色"，别让 update 兜底每帧再重铺一遍
-        autoStyleSeeded = true
+        // 同上：没有窗口概念
     }
 
-    private fun windowStart(text: CharSequence, offset: Int): Int {
-        val raw = (offset.coerceIn(0, text.length) - AUTO_WINDOW_MARGIN).coerceAtLeast(0)
-        return if (raw == 0) 0 else paragraphStart(text, raw)
-    }
-
-    private fun windowEnd(text: CharSequence, offset: Int): Int {
-        val raw = (offset.coerceIn(0, text.length) + AUTO_WINDOW_MARGIN).coerceAtMost(text.length)
-        return paragraphEnd(text, raw)
-    }
-
-    private fun resetStyleWindow() {
-        styledWindowFrom = -1
-        styledWindowTo = -1
-        styledWindowLength = -1
-    }
-
-    private fun clearAutoSpans(editable: Editable, start: Int, end: Int) {
-        if (end <= start) return
-        editable.getSpans(start, end, AutoLeadSpan::class.java).forEach { editable.removeSpan(it) }
-        editable.getSpans(start, end, AutoTintSpan::class.java).forEach { editable.removeSpan(it) }
-    }
-
-    private fun applyAutoStyleIn(editable: Editable, start: Int, end: Int) {
-        if (end <= start) return
-        val paragraphText = editable.subSequence(start, end).toString()
-        if (paragraphText.isEmpty()) return
-        if (autoLeadEnabled && autoLeadScale != 1f) {
-            for (head in leadOffsetsOf(paragraphText)) {
-                val at = start + head
-                if (at < 0 || at >= editable.length) continue
-                editable.setSpan(
-                    AutoLeadSpan(autoLeadScale),
-                    at,
-                    at + 1,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-        }
-        if (autoGroups.isEmpty()) return
-        for (tint in HighlightMatcher.findTints(paragraphText, autoGroups)) {
-            val s = start + tint.start
-            val e = start + tint.end
-            if (s < 0 || e > editable.length || e <= s) continue
-            editable.setSpan(
-                AutoTintSpan(tint.color.toArgb()),
-                s,
-                e,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-            )
-        }
-    }
-
-    private fun paragraphStart(text: CharSequence, offset: Int): Int {
-        if (text.isEmpty()) return 0
-        var i = offset.coerceIn(0, text.length - 1)
-        while (i >= 0 && text[i] != '\n') i--
-        return i + 1
-    }
-
-    private fun paragraphEnd(text: CharSequence, offset: Int): Int {
-        if (text.isEmpty()) return 0
-        var i = offset.coerceIn(0, text.length)
-        while (i < text.length && text[i] != '\n') i++
-        return i
-    }
-
-    // ---- 字数增量（只在改动的那几个字符上做加减） ----
+    // ---- 字数增量 ----
 
     internal fun applyWordDelta(removed: CharSequence?, added: CharSequence?) {
         var next = wordCount
@@ -615,41 +355,82 @@ class ChapterEditorHandle {
         return n
     }
 
-    private fun regionMatches(text: CharSequence, start: Int, target: String): Boolean {
-        if (start < 0 || start + target.length > text.length) return false
-        for (i in target.indices) if (text[start + i] != target[i]) return false
-        return true
+    // ---- 输入路径：字数、回车增强、自动替换 ----
+
+    /**
+     * 内核每次用户输入后回调到这里。
+     *
+     * 只有"插入一个换行"和"插入一个字符"两种情形需要再动一次正文（回车接序、自动替换），
+     * 其余情况就是加减字数，不做任何全文扫描。
+     */
+    private fun onUserTextChanged(
+        start: Int,
+        removedLength: Int,
+        insertedLength: Int,
+        removedText: String,
+        insertedText: String,
+    ) {
+        val view = editor ?: return
+        if (enhancing) return
+        syncSelection()
+        updateComposing()
+        applyWordDelta(removedText, insertedText)
+        if (removedLength == 0 && insertedLength > 0) {
+            enhancing = true
+            var touched = false
+            try {
+                if (insertedText == "\n" || insertedText == "\r\n" || insertedText == "\r") {
+                    touched = applySmartEnter(start, insertedText)
+                } else if (insertedLength == 1) {
+                    touched = applyAutoReplace()
+                }
+            } catch (_: Throwable) {
+                // 输入增强只是顺手做的好事，出错也只是这次没补缩进/没接序，正文必须留在原地
+            } finally {
+                enhancing = false
+                if (touched) resetWordCount(view.model.text)
+                syncSelection()
+                updateComposing()
+            }
+        }
+        onText?.invoke(view.model.text)
     }
 
     // ---- 段首缩进（真实字符，和旧行为保持一致） ----
 
     fun normalizeFirstLineIndent(enabled: Boolean): Boolean {
         val view = editor ?: return false
-        val editable = view.text ?: return false
-        val current = editable.toString()
-        val target = if (enabled) current.withFirstLineIndent() else current.stripFirstLineIndent()
-        if (target == current) return false
-        val caret = selectionStart
-        suppressReport = true
-        editable.replace(0, editable.length, target)
-        autoStyleSeeded = false
-        hasVisibleRange = false
-        view.setSelection(caret.coerceIn(0, editable.length))
-        previousText = target
-        text = target
-        resetWordCount(target)
-        refreshAutoStyleAll()
-        syncSelection()
-        suppressReport = false
-        return true
+        val model = view.model
+        if (model.isEmpty()) return false
+        var changed = false
+        // 从最后一段往前改，前面的偏移不受影响，样式区间也就不会飘
+        for (line in model.lineCount - 1 downTo 0) {
+            val start = model.lineStart(line)
+            val end = model.lineEnd(line)
+            if (end <= start) continue
+            val raw = model.substring(start, end)
+            val trimmed = raw.trimStart(' ', '\u3000', '\t')
+            if (trimmed.isEmpty()) continue
+            val want = if (enabled) FIRST_LINE_INDENT + trimmed else trimmed
+            if (want != raw) {
+                view.replaceRangeSilent(start, end, want)
+                changed = true
+            }
+        }
+        if (changed) {
+            view.refreshLayout()
+            resetWordCount(model.text)
+            syncSelection()
+        }
+        return changed
     }
 
     fun paragraphIndentMissing(indent: String = FIRST_LINE_INDENT): Boolean {
         val view = editor ?: return false
-        val editable = view.text ?: return false
         if (hasSelection) return false
-        val body = editable.toString()
-        var start = selectionStart.coerceIn(0, body.length)
+        val model = view.model
+        val body = model.text
+        var start = view.caret.coerceIn(0, body.length)
         while (start > 0 && body[start - 1] != '\n') start--
         var blankEnd = start
         while (blankEnd < body.length && (body[blankEnd] == ' ' || body[blankEnd] == '\u3000' || body[blankEnd] == '\t')) {
@@ -662,9 +443,9 @@ class ChapterEditorHandle {
     /** 只给光标所在段补缩进，不动其他段落。 */
     fun ensureParagraphIndent(indent: String = FIRST_LINE_INDENT) {
         val view = editor ?: return
-        val editable = view.text ?: return
-        val body = editable.toString()
-        var start = selectionStart.coerceIn(0, body.length)
+        val model = view.model
+        val body = model.text
+        var start = view.caret.coerceIn(0, body.length)
         while (start > 0 && body[start - 1] != '\n') start--
         if (body.startsWith(indent, start)) return
         var blankEnd = start
@@ -674,61 +455,50 @@ class ChapterEditorHandle {
         // 空段不补缩进：光标停在刚回车出来的空行上时不硬塞两个全角空格，
         // 否则用户退格删缩进会立刻被补回来，手感上像删不掉
         if (blankEnd >= body.length || body[blankEnd] == '\n') return
-        val caret = selectionStart
-        suppressReport = true
-        editable.replace(start, blankEnd, indent)
-        val next = (caret + indent.length - (blankEnd - start)).coerceIn(0, editable.length)
-        view.setSelection(next)
-        previousText = editable.toString()
-        text = previousText
+        view.replaceRangeSilent(start, blankEnd, indent)
+        resetWordCount(model.text)
         syncSelection()
-        suppressReport = false
     }
 
     // ---- 回车增强 ----
 
     /**
      * 软键盘回车：先接住符号对跳出与有序列表接序，再补段首缩进。
-     * 原生 EditText 没有输入事务，这里在 TextWatcher 里改写，改完把 after 归位。
+     * 全程在内核里就地改写，不碰整章正文。
      */
-    internal fun applySmartEnter(
-        changeStart: Int,
-        changeCount: Int,
-        symbols: List<PunctuationSymbol>,
-        pairJump: Boolean,
-        indentEnabled: Boolean,
-    ): Boolean {
+    private fun applySmartEnter(breakAt: Int, inserted: String): Boolean {
         val view = editor ?: return false
-        val editable = view.text ?: return false
-        if (changeCount !in 1..2 || changeStart < 0) return false
-        if (changeStart + changeCount > editable.length) return false
-        // 插入内容直接从编辑器里取那两个字符，不再整章 toString 再逐字对 diff
-        val insertedPiece = editable.subSequence(changeStart, changeStart + changeCount).toString()
-        if (insertedPiece != "\n" && insertedPiece != "\r\n" && insertedPiece != "\r") return false
+        val model = view.model
+        var at = breakAt.coerceIn(0, model.length)
         var changed = false
-        if (insertedPiece.length > 1) {
-            editable.replace(changeStart, changeStart + insertedPiece.length, "\n")
+        if (inserted.length > 1) {
+            // \r\n 归一成单个换行，否则每按一次回车会跳两行
+            view.replaceRangeSilent(at, at + inserted.length, "\n")
             changed = true
         }
-        val breakAt = changeStart
-        val jump = if (pairJump) {
-            // 只看换行所在那一行：括注跨行本来就不跳出，窗口取一段就够，不必整章参与
-            val from = if (breakAt == 0) 0 else paragraphStart(editable, breakAt - 1)
-            val to = paragraphEnd(editable, min(breakAt + 1, editable.length))
-            val head = editable.subSequence(from, breakAt).toString()
-            val back = editable.subSequence(min(breakAt + 1, to), to).toString()
-            pairJumpTarget(head + back, breakAt - from, symbols)?.let { from + it }
-        } else {
-            null
+        if (at >= model.length || model.charAt(at) != '\n') {
+            return changed
         }
-        if (jump != null) {
-            editable.replace(breakAt, min(breakAt + 1, editable.length), "")
-            view.setSelection(jump.coerceAtMost(editable.length))
-            finishEnter()
-            return true
+        if (pairJumpEnabled && pairSymbols.isNotEmpty()) {
+            val prevLine = if (at == 0) 0 else model.lineOf(at - 1)
+            val headStart = model.lineStart(prevLine)
+            val head = if (at > headStart) model.substring(headStart, at) else ""
+            val nextLine = model.lineOf((at + 1).coerceAtMost(model.length))
+            val nextStart = model.lineStart(nextLine)
+            val nextEnd = model.lineEnd(nextLine)
+            val back = if (nextEnd > nextStart) model.substring(nextStart, nextEnd) else ""
+            val joined = head + back
+            val caretInJoined = head.length
+            val jump = pairJumpTarget(joined, caretInJoined, pairSymbols)
+            if (jump != null) {
+                view.replaceRangeSilent(at, at + 1, "")
+                view.moveCaret((headStart + jump).coerceIn(0, model.length))
+                return true
+            }
         }
-        val lineStart = if (breakAt == 0) 0 else paragraphStart(editable, breakAt - 1)
-        val lineText = editable.subSequence(lineStart, breakAt).toString()
+        val prevLine = if (at == 0) 0 else model.lineOf(at - 1)
+        val lineStart = model.lineStart(prevLine)
+        val lineText = model.substring(lineStart, at)
         val match = orderedLineRegex.matchEntire(lineText)
         if (match != null) {
             val indent = match.groupValues[1]
@@ -736,178 +506,80 @@ class ChapterEditorHandle {
             val gap = match.groupValues[4]
             val content = match.groupValues[5]
             if (content.isBlank()) {
-                editable.replace(lineStart, min(breakAt, editable.length), "")
-                view.setSelection((lineStart + 1).coerceAtMost(editable.length))
-                finishEnter()
+                // 空序号行：回车等于结束列表，把序号前缀整段删掉
+                view.replaceRangeSilent(lineStart, at + 1, "")
+                view.moveCaret(lineStart.coerceIn(0, model.length))
                 return true
             }
             val number = match.groupValues[2].toLongOrNull()
             if (number != null) {
-                val inserted = "\n" + indent + (number + 1L) + delimiter + gap
-                val end = min(breakAt + 1, editable.length)
-                editable.replace(breakAt, end, inserted)
-                view.setSelection((breakAt + inserted.length).coerceAtMost(editable.length))
-                finishEnter()
+                val insertedNext = "\n" + indent + (number + 1L) + delimiter + gap
+                view.replaceRangeSilent(at, at + 1, insertedNext)
+                view.moveCaret((at + insertedNext.length).coerceIn(0, model.length))
                 return true
             }
         }
-        // 新行补段首缩进：光标所在段若还是空的，就地补两个全角空格
-        if (indentEnabled) {
-            val caret = view.selectionStart
-            if (caret in 0..editable.length) {
-                editable.insert(caret, FIRST_LINE_INDENT)
-                view.setSelection((caret + FIRST_LINE_INDENT.length).coerceAtMost(editable.length))
-            }
+        if (firstLineIndentEnabled) {
+            val caret = view.caret
+            view.replaceRangeSilent(caret, caret, FIRST_LINE_INDENT)
+            view.moveCaret((caret + FIRST_LINE_INDENT.length).coerceIn(0, model.length))
+            return true
         }
-        if (!changed && !indentEnabled) return false
-        finishEnter()
-        return true
-    }
-
-    private fun finishEnter() {
-        // 正文快照由随后的 syncFromEditor 统一更新，这里不再整章拷贝一次
-        syncSelection()
+        return changed
     }
 
     // ---- 自动替换 ----
 
-    internal fun applyAutoReplace(
-        changeStart: Int,
-        changeCount: Int,
-        rules: List<TextReplacementRule>,
-    ): Boolean {
+    private fun applyAutoReplace(): Boolean {
         val view = editor ?: return false
-        val editable = view.text ?: return false
-        if (rules.isEmpty()) return false
+        if (autoReplaceRules.isEmpty()) return false
         if (hasSelection) return false
-        val cursor = view.selectionStart
-        if (cursor < 0 || cursor > editable.length) return false
-        // watcher 已经告诉我这次是"在光标前插入 changeCount 个字符"，等价于原来的整篇 diff，
-        // 但不用为此拷贝、比对十万字的正文
-        if (changeCount <= 0 || changeCount > MAX_INSERTED_LENGTH) return false
-        if (changeStart < 0 || changeStart + changeCount != cursor) return false
+        val model = view.model
+        val cursor = view.caret
+        if (cursor <= 0 || cursor > model.length) return false
         var matched: TextReplacementRule? = null
         var matchedLength = 0
-        for (candidate in rules) {
-            if (!candidate.isEffective) continue
-            val trigger = candidate.trigger
-            val length = trigger.length
-            if (length <= matchedLength || length > cursor) continue
+        for (rule in autoReplaceRules) {
+            if (!rule.isEffective) continue
+            val trigger = rule.trigger
+            if (trigger.length <= matchedLength || trigger.length > cursor) continue
             if (trigger.contains('\n')) continue
-            val start = cursor - length
-            if (!regionMatches(editable, start, trigger)) continue
-            matched = candidate
-            matchedLength = length
+            val start = cursor - trigger.length
+            if (model.substring(start, cursor) != trigger) continue
+            matched = rule
+            matchedLength = trigger.length
         }
         val rule = matched ?: return false
         val start = cursor - rule.trigger.length
-        editable.replace(start, cursor, rule.replacement)
-        view.setSelection((start + rule.replacement.length).coerceIn(0, editable.length))
-        syncSelection()
+        view.replaceRangeSilent(start, cursor, rule.replacement)
+        view.moveCaret((start + rule.replacement.length).coerceIn(0, model.length))
         return true
     }
 
     // ---- 选区锚点（浮动格式条定位用） ----
 
-    /**
-     * 选区首字符的矩形，坐标相对 EditText 自身（已扣除滚动），
-     * 外层再加上 AndroidView 在 Box 里的偏移就是屏幕位置。
-     */
+    /** 选区首字符的矩形，坐标相对编辑器视图（已扣除滚动）。 */
     fun selectionAnchorRect(): RectF? {
         val view = editor ?: return null
-        val layout: Layout = view.layout ?: return null
-        val editable = view.text ?: return null
-        if (!hasSelection || editable.isEmpty()) return null
-        val index = selectionMin.coerceIn(0, editable.length - 1)
-        val line = layout.getLineForOffset(index)
-        val path = android.graphics.Path()
-        layout.getSelectionPath(index, index + 1, path)
-        val bounds = RectF()
-        path.computeBounds(bounds, true)
-        val left = if (bounds.isEmpty) layout.getPrimaryHorizontal(index) else bounds.left
-        val right = if (bounds.isEmpty) left + 1f else bounds.right
-        val top = layout.getLineTop(line).toFloat()
-        val bottom = layout.getLineBottom(line).toFloat()
-        return RectF(
-            view.paddingLeft + left,
-            view.paddingTop + top - view.scrollY,
-            view.paddingLeft + right,
-            view.paddingTop + bottom - view.scrollY,
-        )
+        if (!hasSelection || view.model.isEmpty()) return null
+        return view.caretRectInView(selectionMin.coerceIn(0, view.model.length))
     }
 
     /** 把指定段落滚到可见位置，跳转定位用。 */
     fun scrollToOffset(offset: Int) {
-        val view = editor ?: return
-        val layout: Layout = view.layout ?: return
-        val editable = view.text ?: return
-        if (editable.isEmpty()) return
-        val index = offset.coerceIn(0, editable.length - 1)
-        val line = layout.getLineForOffset(index)
-        val y = layout.getLineTop(line)
-        view.scrollTo(0, (y - view.height / 3).coerceAtLeast(0))
+        editor?.scrollToOffset(offset)
     }
 
     internal companion object {
-        // 正文不超过这个长度时整章铺满着色：几百段、几千次 setSpan 还在可接受范围，
-        // 好处是无论从哪条路径进来，整篇都一定有颜色。
         const val AUTO_FULL_STYLE_LIMIT = 4_000
-
-        // 长章节的着色窗口比视口前后各多铺这么多字符，约一屏有余，滚动时不留空白地带
         const val AUTO_WINDOW_MARGIN = 1_200
-
-        private const val MAX_INSERTED_LENGTH = 64
-    }
-}
-
-/** 用户层样式：一条 span 完整表达一段 RichSpan，读写都是一对一。 */
-internal class UserRichSpan(val rich: RichSpan) : MetricAffectingSpan() {
-    override fun updateDrawState(tp: TextPaint) {
-        applyTo(tp)
-    }
-
-    override fun updateMeasureState(tp: TextPaint) {
-        applyTo(tp)
-    }
-
-    private fun applyTo(tp: TextPaint) {
-        var typeface: Typeface? = tp.typeface
-        if (rich.bold && typeface?.isBold != true) {
-            typeface = Typeface.create(typeface, Typeface.BOLD)
-        }
-        if (rich.italic && typeface?.isItalic != true) {
-            typeface = Typeface.create(typeface, Typeface.ITALIC)
-        }
-        tp.typeface = typeface
-        if (rich.underline) tp.isUnderlineText = true
-        if (rich.strike) tp.isStrikeThruText = true
-        if (rich.colorArgb != 0) tp.color = rich.colorArgb
-        if (rich.sizeScale != 1f) tp.textSize = tp.textSize * rich.sizeScale
-    }
-}
-
-/** 自动层：段首放大。只改显示，不参与落盘。 */
-internal class AutoLeadSpan(private val scale: Float) : MetricAffectingSpan() {
-    override fun updateDrawState(tp: TextPaint) {
-        tp.textSize = tp.textSize * scale
-    }
-
-    override fun updateMeasureState(tp: TextPaint) {
-        tp.textSize = tp.textSize * scale
-    }
-}
-
-/** 自动层：高亮色块。 */
-internal class AutoTintSpan(private val color: Int) : CharacterStyle() {
-    override fun updateDrawState(tp: TextPaint) {
-        tp.color = color
     }
 }
 
 /** 有序列表行前缀：缩进 + 序号 + 分隔符 + 空白 + 正文。 */
 private val orderedLineRegex = Regex("^(\\s*)(\\d{1,9})([.)])(\\s+)(.*)$")
 
-/** 计算回车后光标该跳到哪；不需要跳出时返回 null。和 Compose 版保持同一套判定。 */
+/** 计算回车后光标该跳到哪；不需要跳出时返回 null。 */
 private fun pairJumpTarget(text: String, caret: Int, symbols: List<PunctuationSymbol>): Int? {
     if (caret <= 0 || caret > text.length) return null
     val ordered = symbols.filter { it.symbol.isNotEmpty() && !it.closing.isNullOrEmpty() }
@@ -938,18 +610,6 @@ private fun hasSameNeighbor(text: String, index: Int, ch: Char): Boolean {
     return before == ch || after == ch
 }
 
-private fun alignmentOf(align: String): Layout.Alignment = when (align) {
-    "center" -> Layout.Alignment.ALIGN_CENTER
-    "end" -> Layout.Alignment.ALIGN_OPPOSITE
-    else -> Layout.Alignment.ALIGN_NORMAL
-}
-
-private fun alignNameOf(alignment: Layout.Alignment): String = when (alignment) {
-    Layout.Alignment.ALIGN_CENTER -> "center"
-    Layout.Alignment.ALIGN_OPPOSITE -> "end"
-    else -> "start"
-}
-
 /** 同一属性后者覆盖前者，和 Compose 版的 mergeWith 一致。 */
 private fun RichSpan.mergeWith(other: RichSpan): RichSpan = copy(
     bold = bold || other.bold,
@@ -959,8 +619,3 @@ private fun RichSpan.mergeWith(other: RichSpan): RichSpan = copy(
     colorArgb = if (other.colorArgb != 0) other.colorArgb else colorArgb,
     sizeScale = if (other.sizeScale != 1f) other.sizeScale else sizeScale,
 )
-
-/** RichSpan 里颜色是 ARGB 整数，这里避免 Compose Color 与 Android Int 混用。 */
-internal fun RichSpan.colorOrZero(): Int = colorArgb
-
-internal fun argbOf(color: Color): Int = color.toArgb()
