@@ -26,6 +26,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +78,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -128,6 +131,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /** 正文超过这个长度就不再跑高亮正则，避免超大章节拖慢输入。 */
@@ -135,22 +139,6 @@ private const val MAX_TINT_LENGTH = 200_000
 
 /** 停止输入多久之后才把正文与样式上报给 ViewModel。 */
 private const val REPORT_IDLE_MS = 150L
-
-/**
- * 停止输入多久算"收手"。
- *
- * 收手后立刻补回高亮与首字放大：0.12 秒低于人眼把样式消失当成"掉了"的阈值，
- * 但足够把连续打字的每一键都挡在纯文本重排上。
- */
-private const val TYPING_IDLE_MS = 120L
-
-/**
- * 正文超过这个字数才启用"打字时延后样式"。
- *
- * 短章节每键带着整章 span 重排也不掉帧，保持实时样式不动；只有长到重排成本
- * 撑不住的时候才退化成纯文本，避免把短章节的即时着色体验一起改掉。
- */
-private const val DEFER_STYLE_MIN_CHARS = 1_800
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -645,7 +633,7 @@ fun WriterScreen(
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
                     caretTarget = caretTarget,
-                    smoothTypingEnabled = layout.smoothTypingEnabled,
+                    perfOverlay = layout.perfOverlayEnabled,
                     onCaretConsumed = { caretTarget = null },
                 )
             }
@@ -1088,7 +1076,7 @@ private fun ChapterEditor(
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
     caretTarget: Int? = null,
-    smoothTypingEnabled: Boolean = true,
+    perfOverlay: Boolean = false,
     onCaretConsumed: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
@@ -1098,30 +1086,50 @@ private fun ChapterEditor(
     // Markdown 标记已整体移除，回车跳出只认快捷输入栏的标点
     val lineBreakSymbols = remember(pairSymbols) { pairSymbols }
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    // 性能浮层：输入事务与输出变换的耗时用 AtomicLong 累计，避免在输入路径上写状态触发重组。
+    val inputCostMs = remember { AtomicLong(0L) }
+    val outputCostMs = remember { AtomicLong(0L) }
+    var perfText by remember { mutableStateOf("") }
+    LaunchedEffect(perfOverlay) {
+        if (!perfOverlay) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        var worst = 0L
+        var drops = 0
+        var frames = 0
+        while (true) {
+            val now = withFrameNanos { it }
+            val deltaMs = (now - last) / 1_000_000L
+            last = now
+            if (deltaMs >= 24L) drops++
+            if (deltaMs > worst) worst = deltaMs
+            frames++
+            if (frames >= 45) {
+                perfText = "帧峰值 ${worst}ms 掉帧 $drops/$frames 输入 ${inputCostMs.get()}ms 变换 ${outputCostMs.get()}ms"
+                worst = 0L
+                drops = 0
+                frames = 0
+            }
+        }
+    }
     var showFormatBar by remember { mutableStateOf(false) }
 
     // 自动排版放在渲染层：段首缩进、句首放大、高亮都只在显示时生成，
     // 既不进 TextFieldState（退格删不掉缩进），也不落盘（换设备重算即可）。
     // 这里不再维护视口字符窗口：窗口要求布局结果先就绪，粘贴大段文本时算不出正确范围，
     // 首屏会整块没色；窗口与重新布局还会互相触发。整章算清后单帧成本由段落缓存兜住。
-    // 连续打字期间先不铺装饰 span，停手后立刻补齐。开关关掉时恒为 false，
-    // 也就是以前的行为：每键都带着整章样式重排。
-    var typing by remember { mutableStateOf(false) }
-    val deferStyle = smoothTypingEnabled && typing
     val autoStyle = remember(
         fontSizeSp,
         layout.firstLineIndentEnabled,
         layout.sentenceLeadEnabled,
         tints,
         leadOffsets,
-        deferStyle,
     ) {
         AutoStyleConfig(
             fontSizeSp = fontSizeSp,
             leadEnabled = layout.sentenceLeadEnabled,
             tints = tints,
             leadOffsets = leadOffsets,
-            typing = deferStyle,
+            costSink = if (perfOverlay) outputCostMs else null,
         )
     }
     val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }
@@ -1205,15 +1213,6 @@ private fun ChapterEditor(
             previous = latest
             previousText.set(latest)
             val changed = latest != lastReported
-            // 收手判定：连续输入时新值到来会取消这次等待，typing 一直为 true；
-            // 停手后这里跑完，样式在同一帧内补回。短文不启用，保持每键实时着色。
-            if (smoothTypingEnabled) {
-                typing = latest.length >= DEFER_STYLE_MIN_CHARS
-                if (typing) {
-                    delay(TYPING_IDLE_MS)
-                    typing = false
-                }
-            }
             if (changed) {
                 lastReported = latest
                 // 连续输入时不必每键都往上层报一次：collectRichBody 会把整章正文连同上百个
@@ -1289,6 +1288,7 @@ private fun ChapterEditor(
                             InputTransformation {
                                 // 回车先按"跳出符号对 / 有序列表接序"处理；样式由渲染层生成，
                                 // 这里不再重建 span，输入事务保持轻量。
+                                val enterNanos = System.nanoTime()
                                 val before = previousText.get()
                                 val after = asCharSequence()
                                 // 只有长度变化 1~2 才可能是回车；其余按键直接跳过，
@@ -1300,6 +1300,7 @@ private fun ChapterEditor(
                                         applyFirstLineIndentAfterEnter(before)
                                     }
                                 }
+                                inputCostMs.set((System.nanoTime() - enterNanos) / 1_000_000L)
                                 previousText.set(after.toString())
                             }
                         },
@@ -1391,6 +1392,22 @@ private fun ChapterEditor(
                             )
                         }
                     }
+                }
+
+                if (perfOverlay && perfText.isNotEmpty()) {
+                    Text(
+                        text = perfText,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 6.dp, start = 8.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(6.dp),
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
                 }
 
                 if (layout.focusModeEnabled && text.isNotEmpty()) {

@@ -76,8 +76,7 @@ data class LayoutOptions(
     val pairJumpEnabled: Boolean = true,
     val firstLineIndentEnabled: Boolean = true,
     val quickInputVisible: Boolean = true,
-    /** 输入进行中先不铺高亮与首字放大，收手后再补；长章节打字更跟手。 */
-    val smoothTypingEnabled: Boolean = true,
+    val perfOverlayEnabled: Boolean = false,
 ) {
     /** 写回偏好，界面每次改动都会调用。 */
     fun saveTo(store: SettingsStore) {
@@ -96,7 +95,7 @@ data class LayoutOptions(
         store.pairJumpEnabled = pairJumpEnabled
         store.firstLineIndentStyle = firstLineIndentEnabled
         store.quickInputVisible = quickInputVisible
-        store.smoothTypingEnabled = smoothTypingEnabled
+        store.perfOverlayEnabled = perfOverlayEnabled
     }
 
     companion object {
@@ -117,7 +116,7 @@ data class LayoutOptions(
             pairJumpEnabled = store.pairJumpEnabled,
             firstLineIndentEnabled = store.firstLineIndentStyle,
             quickInputVisible = store.quickInputVisible,
-            smoothTypingEnabled = store.smoothTypingEnabled,
+            perfOverlayEnabled = store.perfOverlayEnabled,
         )
     }
 }
@@ -185,20 +184,6 @@ fun LayoutFormatSheet(
             )
             Text(
                 "每句第一个字加粗并放大一档，逗号顿号等分句处同样另起一句；标题与代码块不受影响",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-            SwitchRow(
-                label = "打字时延后显示高亮",
-                checked = layout.smoothTypingEnabled,
-                onCheckedChange = { value ->
-                    update { it.copy(smoothTypingEnabled = value) }
-                },
-            )
-            Text(
-                "打开后连续打字期间先不铺高亮色与首字放大，停手约 0.12 秒立刻补齐；" +
-                    "长章节每键重排因此回到纯文本成本。关掉则每键都实时带样式，字数多的章节更容易掉帧",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 4.dp),
@@ -335,6 +320,13 @@ fun LayoutFormatSheet(
                 checked = layout.scrollbarAlwaysVisible,
                 onCheckedChange = { value ->
                     update { it.copy(scrollbarAlwaysVisible = value) }
+                },
+            )
+            SwitchRow(
+                label = "性能浮层（调试用）",
+                checked = layout.perfOverlayEnabled,
+                onCheckedChange = { value ->
+                    update { it.copy(perfOverlayEnabled = value) }
                 },
             )
             SliderRow(

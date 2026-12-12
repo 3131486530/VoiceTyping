@@ -226,14 +226,15 @@ class SettingsStore(context: Context) {
         }
 
     /**
-     * 输入进行中是否先不铺高亮与首字放大，收手后再补。
+     * 是否在写作页右上角显示性能浮层。
      *
-     * 打开时打字路径是纯文本重排，关掉则每键都带着整章 span 重排；默认打开。
+     * 浮层给出帧峰值、掉帧数以及输入事务与输出变换的耗时，用来判断长章节卡顿
+     * 究竟落在文本重排、状态重组还是输入事务上；默认关闭，不影响正常写作。
      */
-    var smoothTypingEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SMOOTH_TYPING, true)
+    var perfOverlayEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PERF_OVERLAY, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_SMOOTH_TYPING, value).apply()
+            prefs.edit().putBoolean(KEY_PERF_OVERLAY, value).apply()
         }
 
     // ---- 码字统计 ----
@@ -288,7 +289,7 @@ class SettingsStore(context: Context) {
         private const val KEY_SENTENCE_LEAD = "layout_sentence_lead_bold"
         private const val KEY_PAIR_JUMP = "editor_pair_symbol_jump"
         private const val KEY_QUICK_INPUT_VISIBLE = "quick_input_visible"
-        private const val KEY_SMOOTH_TYPING = "layout_smooth_typing"
+        private const val KEY_PERF_OVERLAY = "editor_perf_overlay"
         private const val KEY_HIGHLIGHT_CONFIG = "custom_highlight_config"
         private const val KEY_DIALOGUE_HIGHLIGHT = "dialogue_highlight_enabled"
         private const val KEY_DIALOGUE_COLOR = "dialogue_highlight_color"

@@ -9,6 +9,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import java.util.concurrent.atomic.AtomicLong
 
 /** 段首缩进用的两个全角空格：真实字符，落盘、导出、阅读器都按字符算。 */
 const val FIRST_LINE_INDENT = "\u3000\u3000"
@@ -122,14 +123,8 @@ data class AutoStyleConfig(
     val tints: List<TextTint> = emptyList(),
     /** 整章所有句首字符的全文偏移，升序。由 leadOffsetsOf 在正文变化时预算一次。 */
     val leadOffsets: List<Int> = emptyList(),
-    /**
-     * 输入进行中（两次按键间隔小于空闲阈值）为 true，此时不产生任何装饰 span。
-     *
-     * 长章节里句首与色块 span 加起来上千个，每个都会切断文本 run，整章重排因此
-     * 从纯文本成本涨到十几毫秒，这是两千字以上打字掉帧的直接来源。输入期间退化成
-     * 纯文本重排，收手后再一次性补齐装饰，视觉上只是样式晚到一瞬。
-     */
-    val typing: Boolean = false,
+    /** 输出变换耗时写入这里（单位毫秒），仅性能浮层用；null 表示不计时。 */
+    val costSink: AtomicLong? = null,
 )
 
 /**
@@ -154,8 +149,7 @@ private const val LEAD_SCALE = 1.24f
  */
 fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
     return OutputTransformation {
-        // 输入进行中只输出纯文本，一个 span 都不加：整章重排走最便宜的纯文本路径。
-        if (config.typing) return@OutputTransformation
+        val startNanos = System.nanoTime()
         if (length > 0) {
             val leadStyle = if (config.leadEnabled && config.leadOffsets.isNotEmpty()) {
                 SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = (config.fontSizeSp * LEAD_SCALE).sp)
@@ -185,6 +179,7 @@ fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
                 }
             }
         }
+        config.costSink?.set((System.nanoTime() - startNanos) / 1_000_000L)
     }
 }
 
