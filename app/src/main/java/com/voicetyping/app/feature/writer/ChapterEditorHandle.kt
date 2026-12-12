@@ -19,6 +19,8 @@ import com.voicetyping.app.data.RichBody
 import com.voicetyping.app.data.RichParagraph
 import com.voicetyping.app.data.RichSpan
 import com.voicetyping.app.feature.richtext.FIRST_LINE_INDENT
+import com.voicetyping.app.feature.richtext.stripFirstLineIndent
+import com.voicetyping.app.feature.richtext.withFirstLineIndent
 import com.voicetyping.app.feature.richtext.TextTint
 import kotlin.math.max
 import kotlin.math.min

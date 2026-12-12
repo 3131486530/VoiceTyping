@@ -1370,10 +1370,12 @@ private fun ChapterEditor(
                         val lastLine = bodyLayout.getLineForOffset(
                             (paragraphEnd - 1).coerceIn(0, maxIndex),
                         )
-                        val clearTop =
+                        val clearTop = (
                             bodyLayout.getLineTop(firstLine) + view.paddingTop - scrollY
-                        val clearBottom =
+                            ).toFloat()
+                        val clearBottom = (
                             bodyLayout.getLineBottom(lastLine) + view.paddingTop - scrollY
+                            ).toFloat()
                         if (clearTop > 0f) {
                             drawRect(
                                 color = maskColor,
