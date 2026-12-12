@@ -113,9 +113,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import com.voicetyping.app.data.RichBody
 import com.voicetyping.app.feature.richtext.AutoStyleConfig
-import com.voicetyping.app.feature.richtext.TextTint
 import com.voicetyping.app.feature.richtext.autoOutputTransformation
-import com.voicetyping.app.feature.richtext.leadOffsetsOf
 import com.voicetyping.app.feature.richtext.FIRST_LINE_INDENT
 import com.voicetyping.app.feature.richtext.collectRichBody
 import com.voicetyping.app.feature.richtext.applyFirstLineIndentAfterEnter
@@ -250,18 +248,8 @@ fun WriterScreen(
             if (dialogueHighlight) add(HighlightConfig.dialogueGroup(dialogueColorHex))
         }
     }
-    // 高亮以文字颜色呈现：区间按当前正文重算后交给渲染层，不写进 TextFieldState，
-    // 因此删改文字不会残留错位的着色区间。
-    // 整章一次算清，不再按视口开窗：窗口要等布局就绪，粘贴大段文本时算不准，
-    // 还会和重新布局互相触发；成本靠段落级缓存 + 正则缓存压住。
-    val editorTints: List<TextTint> = rememberEditorTints(
-        text = editorText,
-        groups = highlightGroups,
-    )
-    // 句首放大的偏移在这一层预算：正文变一次算一次，编辑器内部不再逐字扫全章。
-    val editorLeadOffsets: List<Int> = remember(editorText, layout.sentenceLeadEnabled) {
-        if (layout.sentenceLeadEnabled) leadOffsetsOf(editorText) else emptyList()
-    }
+    // 高亮与句首放大不再在 Compose 层预算整章：编辑器内部按"改动所在段落"增量重建，
+    // 每键只处理一段，成本与章节长度无关（见 ChapterEditorHandle.refreshAutoStyleAround）。
     val matches = remember(editorText, findQuery, caseSensitive) {
         if (findQuery.isEmpty()) emptyList() else findMatches(editorText, findQuery, caseSensitive)
     }
@@ -289,7 +277,7 @@ fun WriterScreen(
     val currentChapter = chapters.firstOrNull { it.id == currentChapterId }
 
     // 字数只跟正文有关：缓存住，别让滚动、面板开合这类重组也把整章重数一遍
-    val wordCountNow = remember(editorText) { countWords(editorText) }
+    val wordCountNow = editorHandle.wordCount
     val bookWordCount = chapters.sumOf { it.wordCount } -
         (currentChapter?.wordCount ?: 0) + wordCountNow
     val wordsPerMinute = run {
@@ -342,7 +330,7 @@ fun WriterScreen(
 
     LaunchedEffect(currentChapterId, loading) {
         if (!loading) {
-            speedBase = countWords(editorHandle.text)
+            speedBase = editorHandle.wordCount
             speedStart = System.currentTimeMillis()
         }
     }
@@ -626,8 +614,7 @@ fun WriterScreen(
                     fontSizeSp = fontSizeSp,
                     lineHeightScale = lineHeightScale,
                     layout = layout,
-                    tints = editorTints,
-                    leadOffsets = editorLeadOffsets,
+                    highlightGroups = highlightGroups,
                     pairSymbols = quickSymbols,
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
@@ -1069,8 +1056,7 @@ private fun ChapterEditor(
     fontSizeSp: Float,
     lineHeightScale: Float,
     layout: LayoutOptions,
-    tints: List<TextTint> = emptyList(),
-    leadOffsets: List<Int> = emptyList(),
+    highlightGroups: List<HighlightGroup> = emptyList(),
     pairSymbols: List<PunctuationSymbol> = emptyList(),
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
@@ -1257,10 +1243,9 @@ private fun ChapterEditor(
                     firstLineIndentEnabled = layout.firstLineIndentEnabled,
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = replacementRules,
-                    leadOffsets = leadOffsets,
                     leadEnabled = layout.sentenceLeadEnabled,
                     leadScale = AUTO_LEAD_SCALE,
-                    tints = tints,
+                    highlightGroups = highlightGroups,
                     onTextChanged = { value ->
                         if (value != lastReported) reportLater()
                     },

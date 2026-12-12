@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import com.voicetyping.app.feature.richtext.TextTint
 
 /**
  * 章节正文编辑区：AndroidView 包一个原生 EditText。
@@ -46,10 +45,9 @@ internal fun NativeBodyEditor(
     firstLineIndentEnabled: Boolean,
     autoReplaceEnabled: Boolean,
     replacementRules: List<TextReplacementRule>,
-    leadOffsets: List<Int>,
     leadEnabled: Boolean,
     leadScale: Float,
-    tints: List<TextTint>,
+    highlightGroups: List<HighlightGroup>,
     onTextChanged: (String) -> Unit,
     onSelectionChanged: () -> Unit,
     onScrollChanged: (scrollY: Int, maxScroll: Int) -> Unit,
@@ -67,14 +65,10 @@ internal fun NativeBodyEditor(
     val currentAutoReplace by rememberUpdatedState(autoReplaceEnabled)
     val currentPairJump by rememberUpdatedState(pairJumpEnabled)
     val currentIndent by rememberUpdatedState(firstLineIndentEnabled)
-    val currentLeadOffsets by rememberUpdatedState(leadOffsets)
-    val currentLeadEnabled by rememberUpdatedState(leadEnabled)
-    val currentLeadScale by rememberUpdatedState(leadScale)
-    val currentTints by rememberUpdatedState(tints)
-
-    // 样式参数变了才重建自动层 span，避免每次重组都遍历一遍
-    val styleKey = remember(leadOffsets, leadEnabled, leadScale, tints) {
-        StyleKey(leadOffsets, leadEnabled, leadScale, tints)
+    // 样式参数变了才重建自动层 span。注意这里**不含正文**：正文变化由 TextWatcher
+    // 按段落增量重建，不再让 Compose 每键重算整章的高亮与句首放大。
+    val styleKey = remember(leadEnabled, leadScale, highlightGroups) {
+        StyleKey(leadEnabled, leadScale, highlightGroups)
     }
 
     AndroidView(
@@ -97,14 +91,9 @@ internal fun NativeBodyEditor(
                     indentEnabled = { currentIndent },
                     autoReplace = { currentAutoReplace },
                     rules = { currentRules },
-                    refreshStyle = { view, editable ->
+                    refreshStyle = { view, changeStart ->
                         handle.syncFromEditor()
-                        handle.refreshAutoStyle(
-                            leadOffsets = currentLeadOffsets,
-                            tints = currentTints,
-                            leadEnabled = currentLeadEnabled,
-                            leadScale = currentLeadScale,
-                        )
+                        handle.refreshAutoStyleAround(view.selectionStart.takeIf { it >= 0 } ?: changeStart)
                         view.invalidate()
                     },
                 )
@@ -133,12 +122,10 @@ internal fun NativeBodyEditor(
             // 自动层只在参数真的变了时重建：输入路径上已经由 TextWatcher 重建过一次
             if (view.styleKey != styleKey) {
                 view.styleKey = styleKey
-                handle.syncFromEditor()
-                handle.refreshAutoStyle(
-                    leadOffsets = leadOffsets,
-                    tints = tints,
-                    leadEnabled = leadEnabled,
-                    leadScale = leadScale,
+                handle.setAutoStyleParams(
+                    leadEnabled = styleKey.leadEnabled,
+                    leadScale = styleKey.leadScale,
+                    groups = styleKey.groups,
                 )
                 view.invalidate()
             }
@@ -158,10 +145,9 @@ internal fun NativeBodyEditor(
 }
 
 internal data class StyleKey(
-    val leadOffsets: List<Int>,
     val leadEnabled: Boolean,
     val leadScale: Float,
-    val tints: List<TextTint>,
+    val groups: List<HighlightGroup>,
 )
 
 /** 原生编辑框：把选区、滚动、布局变化回调出去，供 Compose 侧画浮层与滚动条。 */
@@ -272,14 +258,31 @@ private fun EditText.setupWatcher(
     indentEnabled: () -> Boolean,
     autoReplace: () -> Boolean,
     rules: () -> List<TextReplacementRule>,
-    refreshStyle: (EditText, Editable) -> Unit,
+    refreshStyle: (EditText, Int) -> Unit,
 ) {
     val handler = HandlerFlag()
+    // 本次改动删掉/加上的那几十个字符，用来给字数做加减、给自动替换做范围判断。
+    // 以前这里每键都要把整章正文 toString 出来和上一版比 diff，十万字就是十万元素的拷贝和比对，
+    // 中文输入法每个拼音字母都要走一遍，长章节那种"每个字都顿一下"主要就出在这。
+    var removedPiece: CharSequence = ""
+    var changeStart = 0
+    var changeCount = 0
     addTextChangedListener(object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
+            removedPiece = if (s != null && count > 0) {
+                s.subSequence(start, start + count).toString()
+            } else {
+                ""
+            }
+        }
 
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
             val editable = s as? Editable ?: return
+            changeStart = start
+            changeCount = count
+            val added = if (count > 0) editable.subSequence(start, start + count) else ""
+            handle.applyWordDelta(removedPiece, added)
+            removedPiece = ""
             val composingStart = BaseInputConnection.getComposingSpanStart(editable)
             val composingEnd = BaseInputConnection.getComposingSpanEnd(editable)
             handle.setComposing(
@@ -291,28 +294,29 @@ private fun EditText.setupWatcher(
             val editable = s ?: return
             if (handle.suppressReport) {
                 handle.syncFromEditor()
-                refreshStyle(this@setupWatcher, editable)
+                refreshStyle(this@setupWatcher, changeStart)
                 return
             }
             if (handler.busy) return
             handler.busy = true
             try {
-                val before = handle.previousText
-                if (before != editable.toString()) {
-                    // 回车增强：只有长度变化 1~2 才可能是回车，其余按键直接跳过
-                    val entered = handle.applySmartEnter(
-                        before = before,
-                        symbols = symbols(),
-                        pairJump = pairJump(),
-                        indentEnabled = indentEnabled(),
+                // 回车增强：只有插入 1~2 个字符才可能是换行，其余按键直接跳过
+                val entered = handle.applySmartEnter(
+                    changeStart = changeStart,
+                    changeCount = changeCount,
+                    symbols = symbols(),
+                    pairJump = pairJump(),
+                    indentEnabled = indentEnabled(),
+                )
+                if (!entered && autoReplace()) {
+                    handle.applyAutoReplace(
+                        changeStart = changeStart,
+                        changeCount = changeCount,
+                        rules = rules(),
                     )
-                    if (!entered && autoReplace()) {
-                        handle.applyAutoReplace(before, rules())
-                    }
                 }
                 handle.syncFromEditor()
-                refreshStyle(this@setupWatcher, editable)
-                handle.previousText = editable.toString()
+                refreshStyle(this@setupWatcher, changeStart)
             } finally {
                 handler.busy = false
             }
