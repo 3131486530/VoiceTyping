@@ -120,6 +120,8 @@ data class AutoStyleConfig(
     val fontSizeSp: Float = 16f,
     val leadEnabled: Boolean = true,
     val tints: List<TextTint> = emptyList(),
+    /** 整章所有句首字符的全文偏移，升序。由 leadOffsetsOf 在正文变化时预算一次。 */
+    val leadOffsets: List<Int> = emptyList(),
 )
 
 /**
@@ -131,9 +133,6 @@ data class AutoStyleConfig(
 private fun isLeadText(c: Char): Boolean = c.isLetterOrDigit()
 
 private const val LEAD_SCALE = 1.24f
-
-/** 一条待写的显示样式；按起点排好序再写，避免区间表反复重排。 */
-private class PendingSpan(val start: Int, val end: Int, val style: SpanStyle)
 
 /**
  * 把自动排版放到渲染层：段首缩进、句首首字放大、高亮全部在这里生成，不写进 TextFieldState。
@@ -147,60 +146,33 @@ private class PendingSpan(val start: Int, val end: Int, val style: SpanStyle)
  */
 fun autoOutputTransformation(config: AutoStyleConfig): OutputTransformation {
     return OutputTransformation {
-        // 段首缩进不在这里做：它改由正文样式的 ParagraphStyle(textIndent) 承担。
-        // 渲染层插字符那套会让光标落在插入点之前，回车后的新段光标始终追不上缩进，
-        // 退格还会把虚拟缩进"删"掉，所以整块撤掉了。
         if (length > 0) {
-            val spans = ArrayList<PendingSpan>(config.tints.size + 64)
-
-            // 1) 句首首字放大：逐段取缓存好的句首相对位置，平移到全文偏移。
-            //    关闭该样式时整块跳过：这段扫描本来是 O(全章字数)，每帧白跑一次纯浪费。
-            if (config.leadEnabled) {
-                val leadStyle = SpanStyle(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = (config.fontSizeSp * LEAD_SCALE).sp,
-                )
-                var paragraphStart = 0
-                while (paragraphStart < length) {
-                    var paragraphEnd = paragraphStart
-                    while (paragraphEnd < length && charAt(paragraphEnd) != '\n') paragraphEnd++
-                    if (paragraphEnd > paragraphStart) {
-                        val builder = StringBuilder(paragraphEnd - paragraphStart)
-                        var index = paragraphStart
-                        while (index < paragraphEnd) {
-                            builder.append(charAt(index))
-                            index++
-                        }
-                        val paragraph = builder.toString()
-                        for (head in SentenceHeadCache.headsOf(paragraph)) {
-                            val at = paragraphStart + head
-                            spans.add(PendingSpan(at, at + 1, leadStyle))
-                        }
+            val leadStyle = if (config.leadEnabled && config.leadOffsets.isNotEmpty()) {
+                SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = (config.fontSizeSp * LEAD_SCALE).sp)
+            } else {
+                null
+            }
+            val leads = if (leadStyle == null) emptyList() else config.leadOffsets
+            val tints = config.tints
+            var li = 0
+            var ti = 0
+            while (li < leads.size || ti < tints.size) {
+                val leadAt = if (li < leads.size) leads[li] else Int.MAX_VALUE
+                val tintStart = if (ti < tints.size) tints[ti].start else Int.MAX_VALUE
+                if (leadAt <= tintStart) {
+                    if (leadStyle != null && leadAt >= 0 && leadAt < length) {
+                        addStyle(leadStyle, TextRange(leadAt, leadAt + 1), ExpandPolicy.InsideOnly)
                     }
-                    paragraphStart = paragraphEnd + 1
+                    li += 1
+                } else {
+                    val tint = tints[ti]
+                    val from = tint.start.coerceIn(0, length)
+                    val to = tint.end.coerceIn(0, length)
+                    if (from < to) {
+                        addStyle(SpanStyle(color = tint.color), TextRange(from, to), ExpandPolicy.InsideOnly)
+                    }
+                    ti += 1
                 }
-            }
-
-            // 2) 高亮区间原样落到显示层，不做偏移映射。
-            for (tint in config.tints) {
-                val tintStart = tint.start.coerceIn(0, length)
-                val tintEnd = tint.end.coerceIn(0, length)
-                if (tintStart < tintEnd) {
-                    spans.add(PendingSpan(tintStart, tintEnd, SpanStyle(color = tint.color)))
-                }
-            }
-
-            // 3) 统一按起点升序写入。
-            //    区间表每次 addStyle 都要按位置重排，乱序插入时后写入的区间会把前面插好的
-            //    区间切开甚至吞掉——表现就是"开头几段没颜色、后面段落正常，重进又好了"。
-            //    先排序再顺序写，位置单调递增，样式一条都不会丢。
-            spans.sortWith(compareBy<PendingSpan> { it.start }.thenBy { it.end })
-            for (span in spans) {
-                addStyle(
-                    spanStyle = span.style,
-                    range = TextRange(span.start, span.end),
-                    expandPolicy = ExpandPolicy.InsideOnly,
-                )
             }
         }
     }
@@ -279,4 +251,34 @@ private object SentenceHeadCache {
         synchronized(cache) { cache[paragraph] = result }
         return result
     }
+}
+
+/** 句首放大的标记数量上限：极端章节里几百上千个 span 会拖慢文本布局，截断不影响可读性。 */
+private const val MAX_LEAD_OFFSETS = 2_000
+
+/**
+ * 预算整章所有句首字符的全文偏移，升序返回。
+ *
+ * 这件事原先在输出变换里做：每次布局都要逐字扫全章，还要为每段拼一个 StringBuilder 去查缓存。
+ * 提到组合层之后，正文变一次只算一次，输出变换退化成纯 addStyle；
+ * 句首本身仍按段落缓存（[SentenceHeadCache]），改一个字只重算那一段。
+ */
+fun leadOffsetsOf(text: String): List<Int> {
+    if (text.isEmpty()) return emptyList()
+    val out = ArrayList<Int>(64)
+    var lineStart = 0
+    while (lineStart < text.length && out.size < MAX_LEAD_OFFSETS) {
+        var lineEnd = text.indexOf('\n', lineStart)
+        if (lineEnd < 0) lineEnd = text.length
+        if (lineEnd > lineStart) {
+            val heads = SentenceHeadCache.headsOf(text.substring(lineStart, lineEnd))
+            for (head in heads) {
+                if (out.size >= MAX_LEAD_OFFSETS) break
+                out.add(lineStart + head)
+            }
+        }
+        if (lineEnd >= text.length) break
+        lineStart = lineEnd + 1
+    }
+    return out
 }

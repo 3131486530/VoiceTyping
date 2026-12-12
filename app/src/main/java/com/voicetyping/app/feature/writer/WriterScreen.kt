@@ -82,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,6 +106,7 @@ import com.voicetyping.app.feature.richtext.AutoStyleConfig
 import com.voicetyping.app.feature.richtext.SelectionFormatPopup
 import com.voicetyping.app.feature.richtext.TextTint
 import com.voicetyping.app.feature.richtext.autoOutputTransformation
+import com.voicetyping.app.feature.richtext.leadOffsetsOf
 import com.voicetyping.app.feature.richtext.FIRST_LINE_INDENT
 import com.voicetyping.app.feature.richtext.collectRichBody
 import com.voicetyping.app.feature.richtext.applyFirstLineIndentAfterEnter
@@ -130,6 +132,9 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** 正文超过这个长度就不再跑高亮正则，避免超大章节拖慢输入。 */
 private const val MAX_TINT_LENGTH = 200_000
+
+/** 停止输入多久之后才把正文与样式上报给 ViewModel。 */
+private const val REPORT_IDLE_MS = 150L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -242,6 +247,10 @@ fun WriterScreen(
         text = editorText,
         groups = highlightGroups,
     )
+    // 句首放大的偏移在这一层预算：正文变一次算一次，编辑器内部不再逐字扫全章。
+    val editorLeadOffsets: List<Int> = remember(editorText, layout.sentenceLeadEnabled) {
+        if (layout.sentenceLeadEnabled) leadOffsetsOf(editorText) else emptyList()
+    }
     val matches = remember(editorText, findQuery, caseSensitive) {
         if (findQuery.isEmpty()) emptyList() else findMatches(editorText, findQuery, caseSensitive)
     }
@@ -301,11 +310,18 @@ fun WriterScreen(
         }
     }
 
+    // 上报做了 150ms 空闲去抖，所以任何可能落盘或切章的动作都必须先把编辑器里的最新正文
+    // 推上去，否则 ViewModel 手里还是上一次上报的旧文本，最后几个字会被写丢。
+    val flushEditorAndSave: () -> Unit = {
+        viewModel.onBodyChange(fieldState.collectRichBody(fontSizeSp))
+        viewModel.flushNow()
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                viewModel.flushNow()
+                flushEditorAndSave()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -379,7 +395,7 @@ fun WriterScreen(
     }
 
     BackHandler {
-        viewModel.flushNow()
+        flushEditorAndSave()
         onBack()
     }
 
@@ -423,7 +439,7 @@ fun WriterScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = {
-                        viewModel.flushNow()
+                        flushEditorAndSave()
                         onBack()
                     }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回书架")
@@ -448,7 +464,7 @@ fun WriterScreen(
                                 text = { Text("大纲") },
                                 onClick = {
                                     showFormatMenu = false
-                                    viewModel.flushNow()
+                                    flushEditorAndSave()
                                     onOpenOutline()
                                 },
                             )
@@ -456,7 +472,7 @@ fun WriterScreen(
                                 text = { Text("阅读模式") },
                                 onClick = {
                                     showFormatMenu = false
-                                    viewModel.flushNow()
+                                    flushEditorAndSave()
                                     onOpenReader(currentChapterId)
                                 },
                             )
@@ -464,7 +480,7 @@ fun WriterScreen(
                                 text = { Text("白板与关系图") },
                                 onClick = {
                                     showFormatMenu = false
-                                    viewModel.flushNow()
+                                    flushEditorAndSave()
                                     onOpenBoards()
                                 },
                             )
@@ -512,7 +528,7 @@ fun WriterScreen(
                                 text = { Text("帮助与反馈") },
                                 onClick = {
                                     showFormatMenu = false
-                                    viewModel.flushNow()
+                                    flushEditorAndSave()
                                     onOpenHelp()
                                 },
                             )
@@ -608,6 +624,7 @@ fun WriterScreen(
                     lineHeightScale = lineHeightScale,
                     layout = layout,
                     tints = editorTints,
+                    leadOffsets = editorLeadOffsets,
                     pairSymbols = quickSymbols,
                     autoReplaceEnabled = autoReplaceEnabled,
                     replacementRules = autoReplaceRules,
@@ -1049,6 +1066,7 @@ private fun ChapterEditor(
     lineHeightScale: Float,
     layout: LayoutOptions,
     tints: List<TextTint> = emptyList(),
+    leadOffsets: List<Int> = emptyList(),
     pairSymbols: List<PunctuationSymbol> = emptyList(),
     autoReplaceEnabled: Boolean = false,
     replacementRules: List<TextReplacementRule> = emptyList(),
@@ -1073,11 +1091,13 @@ private fun ChapterEditor(
         layout.firstLineIndentEnabled,
         layout.sentenceLeadEnabled,
         tints,
+        leadOffsets,
     ) {
         AutoStyleConfig(
             fontSizeSp = fontSizeSp,
             leadEnabled = layout.sentenceLeadEnabled,
             tints = tints,
+            leadOffsets = leadOffsets,
         )
     }
     val outputTransformation = remember(autoStyle) { autoOutputTransformation(autoStyle) }
@@ -1148,7 +1168,7 @@ private fun ChapterEditor(
     }
     LaunchedEffect(fieldState, autoReplaceEnabled, replacementRules) {
         var previous = fieldState.text.toString()
-        snapshotFlow { fieldState.text.toString() }.collect { value ->
+        snapshotFlow { fieldState.text.toString() }.collectLatest { value ->
             var latest = value
             // 命中替换规则就在本次变更里直接改写，随后的快照会带回改写结果
             if (latest != previous &&
@@ -1162,6 +1182,11 @@ private fun ChapterEditor(
             previousText.set(latest)
             if (latest != lastReported) {
                 lastReported = latest
+                // 连续输入时不必每键都往上层报一次：collectRichBody 会把整章正文连同上百个
+                // 样式区间重新打包成 RichBody，再驱动整个写作页重组，这是长章节掉帧的主要
+                // 非布局来源。收手 150ms 再报，输入中新值到来就取消上一次待报；
+                // 字数统计直接读编辑器正文，自动保存本身还有数百毫秒延迟，肉眼无感。
+                delay(REPORT_IDLE_MS)
                 onBodyChange(fieldState.collectRichBody(fontSizeSp))
             }
         }
@@ -1172,6 +1197,9 @@ private fun ChapterEditor(
         fontSize = fontSizeSp.sp,
         lineHeight = (fontSizeSp * lineHeightScale).sp,
         letterSpacing = layout.letterSpacingSp.sp,
+        // 中文逐字可断行，Simple 的断行结果与默认 Paragraph 一致，
+        // 但不跑整套 Unicode 断行分析；长章节每次重排都要重跑一遍，这里是纯赚的。
+        lineBreak = LineBreak.Simple,
     )
     val titleColor = if (layout.chapterTitleColorArgb == 0) {
         MaterialTheme.colorScheme.onBackground
